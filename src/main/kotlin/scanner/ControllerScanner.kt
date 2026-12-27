@@ -44,6 +44,9 @@ class ControllerScanner {
             }
             val parameters = method.parameterList.parameters
             val operation = method.modifierList.findAnnotation(OPERATION_FQN)
+            // Handler @Tag wins; a blank name counts as absent so the class tag applies.
+            val tag = method.modifierList.findAnnotation(TAG_FQN)?.attributeText("name")
+                ?: psiClass.modifierList?.findAnnotation(TAG_FQN)?.attributeText("name")
             Endpoint(
                 httpMethod = mapping.first,
                 path = fullPath,
@@ -51,6 +54,7 @@ class ControllerScanner {
                 hasRequestBody = hasRequestBody,
                 controllerName = psiClass.name.orEmpty(),
                 controllerQualifiedName = psiClass.qualifiedName.orEmpty(),
+                tag = tag,
                 summary = operation?.attributeText("summary"),
                 description = operation?.attributeText("description"),
                 bodyKind = bodyKind,
@@ -337,6 +341,7 @@ class ControllerScanner {
         private const val JSON_IGNORE_FQN = "com.fasterxml.jackson.annotation.JsonIgnore"
         private const val OPERATION_FQN = "io.swagger.v3.oas.annotations.Operation"
         private const val SCHEMA_FQN = "io.swagger.v3.oas.annotations.media.Schema"
+        private const val TAG_FQN = "io.swagger.v3.oas.annotations.tags.Tag"
         private const val PARAMETER_FQN = "io.swagger.v3.oas.annotations.Parameter"
         private const val MAX_NESTING_DEPTH = 5
         private val JDK_PACKAGE_PREFIXES = listOf(

@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.codeteam"
-version = "1.6.1"
+version = "1.7.0"
 
 // Build with the JDK installed on this machine (currently JDK 25), but keep the compiled
 // bytecode at Java 21: IntelliJ Platform 2025.3.1's bundled JetBrains Runtime is JDK 21,
@@ -68,6 +68,10 @@ intellijPlatform {
         }
 
         changeNotes = """
+            <p><b>1.7.0:</b></p>
+            <ul>
+                <li>New "By tag" folder strategy: one folder per OpenAPI @Tag (handler first, then controller class); endpoints without a tag stay in their controller folder</li>
+            </ul>
             <p><b>1.6.1:</b></p>
             <ul>
                 <li>Uncaught exceptions and freezes from the plugin can now be reported to the developer through JetBrains Marketplace</li>

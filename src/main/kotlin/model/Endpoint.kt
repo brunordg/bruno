@@ -52,6 +52,7 @@ data class Endpoint(
     val hasRequestBody: Boolean,
     val controllerName: String = "",
     val controllerQualifiedName: String = "",
+    val tag: String? = null,
     val summary: String? = null,
     val description: String? = null,
     val bodyKind: BodyKind = BodyKind.NONE,

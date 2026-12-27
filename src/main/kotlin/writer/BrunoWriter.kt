@@ -435,8 +435,13 @@ class BrunoWriter {
     private fun requestFolder(requestsDir: Path, endpoint: Endpoint, strategy: FolderStrategy): Path =
         when (strategy) {
             FolderStrategy.FLAT -> requestsDir
-            FolderStrategy.BY_CONTROLLER ->
-                requestsDir.resolve(slug(endpoint.controllerName).ifBlank { "root" })
+            FolderStrategy.BY_CONTROLLER -> controllerFolder(requestsDir, endpoint)
+            FolderStrategy.BY_TAG -> {
+                // slug() never returns blank (it yields "request"), so check the raw tag for usable characters.
+                val tag = endpoint.tag.orEmpty()
+                val tagHasSlugCharacters = tag.lowercase().any { it in 'a'..'z' || it in '0'..'9' }
+                if (tagHasSlugCharacters) requestsDir.resolve(slug(tag)) else controllerFolder(requestsDir, endpoint)
+            }
             FolderStrategy.BY_URL_PATH -> {
                 val segments = endpoint.path.trim('/').split('/')
                     .map { slug(it) }
@@ -444,6 +449,9 @@ class BrunoWriter {
                 segments.fold(requestsDir) { dir, segment -> dir.resolve(segment) }
             }
         }
+
+    private fun controllerFolder(requestsDir: Path, endpoint: Endpoint): Path =
+        requestsDir.resolve(slug(endpoint.controllerName).ifBlank { "root" })
 
     private fun pruneStaleRequestFiles(
         requestsDir: Path,

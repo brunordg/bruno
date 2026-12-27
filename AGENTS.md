@@ -99,7 +99,7 @@ O zip fica em `build/distributions/` e a tarefa `copyPluginToRoot` também o cop
 
 ## Limitações conhecidas e dívidas técnicas
 
-- Anotações Jackson de classe (`@JsonNaming`, `@JsonInclude`) não são suportadas; Swagger v2 e agrupamento por `@Tag` também não.
+- Anotações Jackson de classe (`@JsonNaming`, `@JsonInclude`) não são suportadas; Swagger v2 também não (o `@Tag` só é lido para a estratégia de pastas `BY_TAG`, primeira tag apenas).
 - Autenticação é só no nível da coleção (Bearer, Basic, API Key); não há exceção por endpoint nem detecção do Spring Security.
 - Não há comentários `shortcut:` em `src/` (verificado com `grep`).
 

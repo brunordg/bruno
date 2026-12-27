@@ -430,6 +430,40 @@ class ControllerScannerTest : BasePlatformTestCase() {
         assertEquals(setOf("zip_code"), addressField.nestedFields.map { it.name }.toSet())
     }
 
+    private fun tagOf(classTag: String?, methodTag: String?): String? {
+        val classAnnotation = classTag?.let { "@Tag(name = \"$it\")" }.orEmpty()
+        val methodAnnotation = methodTag?.let { "@Tag(name = \"$it\")" }.orEmpty()
+        myFixture.addFileToProject(
+            "TaggedController.java",
+            """
+            import org.springframework.web.bind.annotation.*;
+            import io.swagger.v3.oas.annotations.tags.Tag;
+
+            $classAnnotation
+            @RestController
+            @RequestMapping("/api/tagged")
+            public class TaggedController {
+                $methodAnnotation
+                @GetMapping
+                public Object list() { return null; }
+            }
+            """.trimIndent()
+        )
+        return ControllerScanner().scan(project).first().tag
+    }
+
+    fun `test tag comes from handler annotation`() = assertEquals("Pedidos", tagOf(null, "Pedidos"))
+
+    fun `test tag comes from class annotation when handler has none`() = assertEquals("Clientes", tagOf("Clientes", null))
+
+    fun `test handler tag wins over class tag`() = assertEquals("B", tagOf("A", "B"))
+
+    fun `test tag is null without annotation`() = assertNull(tagOf(null, null))
+
+    fun `test blank handler tag is ignored`() = assertNull(tagOf(null, ""))
+
+    fun `test blank handler tag falls back to class tag`() = assertEquals("A", tagOf("A", "  "))
+
     fun `test extracts springdoc operation, schema and parameter annotations`() {
         myFixture.addFileToProject(
             "CatalogController.java",
