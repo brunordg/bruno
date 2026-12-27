@@ -6,6 +6,9 @@ import com.codeteam.settings.BrunoGeneratorState
 import com.codeteam.settings.FolderStrategy
 import com.codeteam.settings.RegenerationMode
 import com.codeteam.settings.resolvedDefaultBaseUrl
+import com.intellij.util.xmlb.XmlSerializer
+import org.jdom.Element
+import org.jdom.input.SAXBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -61,5 +64,29 @@ class BrunoGeneratorStateTest {
     @Test
     fun `default folder strategy is by url path`() {
         assertEquals(FolderStrategy.BY_URL_PATH, BrunoGeneratorState().folderStrategy)
+    }
+
+    @Test
+    fun `every folder strategy survives an xml round trip`() {
+        for (strategy in FolderStrategy.entries) {
+            val xml = XmlSerializer.serialize(BrunoGeneratorState().apply { folderStrategy = strategy })
+
+            val loaded = XmlSerializer.deserialize(xml, BrunoGeneratorState::class.java)
+
+            assertEquals(strategy, loaded.folderStrategy)
+        }
+    }
+
+    @Test
+    fun `strategies written by older versions still load by name`() {
+        for (name in listOf("FLAT", "BY_CONTROLLER", "BY_URL_PATH")) {
+            val xml: Element = SAXBuilder().build(
+                """<BrunoGeneratorState><option name="folderStrategy" value="$name" /></BrunoGeneratorState>""".reader()
+            ).rootElement
+
+            val loaded = XmlSerializer.deserialize(xml, BrunoGeneratorState::class.java)
+
+            assertEquals(FolderStrategy.valueOf(name), loaded.folderStrategy)
+        }
     }
 }

@@ -10,6 +10,7 @@ import com.codeteam.writer.BrunoWriter
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.file.Files
+import java.nio.file.Path
 
 class BrunoWriterCollectionTest {
 
@@ -531,6 +532,69 @@ class BrunoWriterCollectionTest {
 
         assertTrue(Files.exists(brunoRoot.resolve("requests/widget-controller/get-api-widgets.bru")))
         assertTrue(Files.exists(brunoRoot.resolve("requests/widget-controller/post-api-widgets.bru")))
+    }
+
+    private fun writeByTag(vararg endpoints: Endpoint): Path {
+        val projectRoot = Files.createTempDirectory("bruno-strategy-bytag")
+        val settings = BrunoGeneratorState().apply { folderStrategy = FolderStrategy.BY_TAG }
+        return writer.writeCollection(projectRoot, endpoints.toList(), settings, folderStrategy = FolderStrategy.BY_TAG)
+    }
+
+    @Test
+    fun `by tag groups a tagged endpoint under the slug of its tag`() {
+        val tagged = Endpoint(httpMethod = "GET", path = "/api/orders", handlerName = "list", hasRequestBody = false, controllerName = "OrderController", tag = "Pedidos")
+
+        val brunoRoot = writeByTag(tagged)
+
+        assertTrue(Files.exists(brunoRoot.resolve("requests/pedidos/get-api-orders.bru")))
+    }
+
+    @Test
+    fun `by tag slugs a class tag with spaces and accents`() {
+        val tagged = Endpoint(httpMethod = "GET", path = "/api/clients", handlerName = "list", hasRequestBody = false, controllerName = "ClientController", tag = "Clientes")
+
+        val brunoRoot = writeByTag(tagged)
+
+        assertTrue(Files.exists(brunoRoot.resolve("requests/clientes/get-api-clients.bru")))
+    }
+
+    @Test
+    fun `by tag falls back to the controller folder without a tag`() {
+        val untagged = Endpoint(httpMethod = "GET", path = "/api/widgets", handlerName = "list", hasRequestBody = false, controllerName = "WidgetController")
+
+        val brunoRoot = writeByTag(untagged)
+
+        assertTrue(Files.exists(brunoRoot.resolve("requests/widget-controller/get-api-widgets.bru")))
+    }
+
+    @Test
+    fun `by tag falls back to the controller folder when the tag slug is empty`() {
+        val weird = Endpoint(httpMethod = "GET", path = "/api/widgets", handlerName = "list", hasRequestBody = false, controllerName = "WidgetController", tag = "!!!")
+
+        val brunoRoot = writeByTag(weird)
+
+        assertTrue(Files.exists(brunoRoot.resolve("requests/widget-controller/get-api-widgets.bru")))
+    }
+
+    @Test
+    fun `by tag matches by controller without tag and without controller name`() {
+        val anonymous = Endpoint(httpMethod = "GET", path = "/api/widgets", handlerName = "list", hasRequestBody = false)
+
+        val brunoRoot = writeByTag(anonymous)
+
+        assertTrue(Files.exists(brunoRoot.resolve("requests/request/get-api-widgets.bru")))
+    }
+
+    @Test
+    fun `by tag and by controller produce the same file name and only the folder differs`() {
+        val endpoint = Endpoint(httpMethod = "GET", path = "/api/orders", handlerName = "list", hasRequestBody = false, controllerName = "OrderController", tag = "Pedidos")
+        val settings = BrunoGeneratorState()
+
+        val byTagRoot = writer.writeCollection(Files.createTempDirectory("bruno-tag-name"), listOf(endpoint), settings, folderStrategy = FolderStrategy.BY_TAG)
+        val byControllerRoot = writer.writeCollection(Files.createTempDirectory("bruno-ctrl-name"), listOf(endpoint), settings, folderStrategy = FolderStrategy.BY_CONTROLLER)
+
+        assertTrue(Files.exists(byTagRoot.resolve("requests/pedidos/get-api-orders.bru")))
+        assertTrue(Files.exists(byControllerRoot.resolve("requests/order-controller/get-api-orders.bru")))
     }
 
     @Test

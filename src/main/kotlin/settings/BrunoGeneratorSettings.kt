@@ -36,7 +36,10 @@ enum class FolderStrategy {
     BY_CONTROLLER,
 
     /** All request files directly under requests/, no subfolder. */
-    FLAT
+    FLAT,
+
+    /** One folder per OpenAPI @Tag (handler, else class); falls back to the controller folder. */
+    BY_TAG
 }
 
 class BrunoGeneratorState {

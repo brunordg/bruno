@@ -80,6 +80,7 @@ internal val FolderStrategy.label: String
         FolderStrategy.BY_URL_PATH -> "By URL path"
         FolderStrategy.BY_CONTROLLER -> "By controller"
         FolderStrategy.FLAT -> "Flat"
+        FolderStrategy.BY_TAG -> "By tag"
     }
 
 internal val RegenerationMode.label: String
@@ -101,6 +102,7 @@ internal val FolderStrategy.description: String
         FolderStrategy.BY_URL_PATH -> "Nested folders mirroring the endpoint path"
         FolderStrategy.BY_CONTROLLER -> "One folder per controller class"
         FolderStrategy.FLAT -> "All requests directly under requests/"
+        FolderStrategy.BY_TAG -> "One folder per OpenAPI @Tag (falls back to controller)"
     }
 
 internal val RegenerationMode.description: String

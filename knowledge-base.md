@@ -176,7 +176,7 @@ Comportamento:
 - Executa dentro de `ApplicationManager.getApplication().runReadAction { ... }` (obrigatório para leitura de PSI thread-safe).
 - Localiza a classe `org.springframework.web.bind.annotation.RestController` no classpath do projeto (`libraryScope`); se não existir (projeto não depende de Spring Web), retorna lista vazia.
 - Usa `AnnotatedElementsSearch.searchPsiClasses` para achar todas as classes do **projeto** (`projectScope`, não bibliotecas) anotadas com `@RestController`.
-- Para cada classe, delega a `extractEndpoints`.
+- Para cada classe, delega a `extractEndpoints`, que lê também o `name` do primeiro `@Tag` (`io.swagger.v3.oas.annotations.tags.Tag`) do handler e, se faltar ou estiver em branco, o da classe, e o grava em `Endpoint.tag`.
 - Remove duplicatas por `"${httpMethod} ${path}"` (`distinctBy`) e ordena por `path`, depois por `httpMethod`.
 
 Fonte: `src/main/kotlin/scanner/ControllerScanner.kt:31-45`.
@@ -188,6 +188,7 @@ Responsabilidade: transformar `List<Endpoint>` em arquivos `.bru` em disco, e ca
 Métodos públicos:
 - `fun computeDiff(projectRoot, endpoints, settings, outputRoot = projectRoot): CollectionDiff` — **somente leitura**, não escreve nem apaga nada.
 - `fun writeCollection(projectRoot, endpoints, settings, outputRoot = projectRoot): Path` — escreve `bruno.json`, `collection.bru`, `environments/*.bru`, `requests/**/*.bru`, e remove (`prune`) arquivos `.bru` que não correspondem mais aos endpoints/ambientes atuais.
+- Estratégias de pasta (`FolderStrategy`, só a pasta muda; o nome do arquivo é estável): `BY_URL_PATH` (padrão), `BY_CONTROLLER`, `FLAT` e `BY_TAG` (`requests/<slug(tag)>/`; sem tag, ou com slug vazio, usa a pasta do controller).
 
 Fonte: `src/main/kotlin/writer/BrunoWriter.kt:16-89`.
 
@@ -209,6 +210,7 @@ Campos:
 - `bodyKind: BodyKind` — `NONE` | `JSON` | `MULTIPART`, derivado pelo scanner (não configurável pelo usuário).
 - `requestBodyFields: List<RequestBodyField>` — campos do corpo JSON (vazio se não houver `@RequestBody`).
 - `multipartParts: List<MultipartPart>` — partes multipart (vazio se `bodyKind != MULTIPART`).
+- `tag: String?` — nome do `@Tag` (handler, senão classe); `null` se ausente ou em branco. Usado pela estratégia `BY_TAG`.
 - `pathVariables`, `queryParams`, `headerParams`, `cookieParams: List<RequestParameter>`.
 
 Fonte: `src/main/kotlin/model/Endpoint.kt:42-54`.

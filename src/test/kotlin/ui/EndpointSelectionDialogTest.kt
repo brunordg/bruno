@@ -140,4 +140,12 @@ class EndpointSelectionDialogTest : BasePlatformTestCase() {
 
         assertEquals(FolderStrategy.FLAT, dialog.selectedFolderStrategy())
     }
+
+    fun `test by tag strategy can be selected`() {
+        val dialog = dialog()
+
+        dialog.selectStrategy(FolderStrategy.BY_TAG)
+
+        assertEquals(FolderStrategy.BY_TAG, dialog.selectedFolderStrategy())
+    }
 }
