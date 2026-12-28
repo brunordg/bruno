@@ -61,5 +61,6 @@ data class Endpoint(
     val pathVariables: List<RequestParameter> = emptyList(),
     val queryParams: List<RequestParameter> = emptyList(),
     val headerParams: List<RequestParameter> = emptyList(),
-    val cookieParams: List<RequestParameter> = emptyList()
+    val cookieParams: List<RequestParameter> = emptyList(),
+    val successStatus: Int? = null
 )

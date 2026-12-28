@@ -687,6 +687,50 @@ class BrunoWriterCollectionTest {
         assertTrue(requestText.contains("\"endDateTime\": \"{{randomEndDateTime}}\""))
     }
 
+    private fun generate(root: Path, enabled: Boolean, mode: RegenerationMode = RegenerationMode.OVERWRITE): Map<String, String> {
+        val settings = BrunoGeneratorState().apply {
+            generateAssertions = enabled
+            regenerationMode = mode
+            folderStrategy = FolderStrategy.FLAT
+        }
+        val endpoints = listOf("GET" to null, "POST" to null, "PUT" to null, "PATCH" to null, "DELETE" to 204)
+            .map { (verb, status) ->
+                Endpoint(verb, "/a", verb.lowercase(), hasRequestBody = false, description = "doc", successStatus = status)
+            }
+        val requests = writer.writeCollection(root, endpoints, settings).resolve("requests")
+        return endpoints.associate {
+            it.httpMethod to Files.readString(requests.resolve("${it.httpMethod.lowercase()}-a.bru"))
+        }
+    }
+
+    @Test
+    fun `assertions expect the declared status, else 201 for POST and 200 for the rest`() {
+        val files = generate(Files.createTempDirectory("bruno-assert"), enabled = true)
+
+        mapOf("GET" to 200, "POST" to 201, "PUT" to 200, "PATCH" to 200, "DELETE" to 204).forEach { (verb, status) ->
+            assertTrue(verb, files.getValue(verb).contains("\nassert {\n  res.status: eq $status\n}\n"))
+        }
+    }
+
+    @Test
+    fun `disabled assertions leave no trace and only the assert block differs when enabled`() {
+        val off = generate(Files.createTempDirectory("bruno-assert-off"), enabled = false)
+        val on = generate(Files.createTempDirectory("bruno-assert-on"), enabled = true)
+
+        off.forEach { (verb, text) ->
+            assertFalse(text.contains("assert"))
+            assertEquals(text, on.getValue(verb).replace(Regex("assert \\{\n.*\n}\n\n"), ""))
+        }
+    }
+
+    @Test
+    fun `add only does not add assertions to existing request files`() {
+        val root = Files.createTempDirectory("bruno-assert-add-only")
+        val before = generate(root, enabled = false)
+
+        assertEquals(before, generate(root, enabled = true, mode = RegenerationMode.ADD_ONLY))
+    }
+
     @Test
     fun `paging params go to the url and the empty sort stays disabled`() {
         val endpoint = Endpoint(
