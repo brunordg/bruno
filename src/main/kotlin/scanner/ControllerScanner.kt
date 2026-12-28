@@ -63,7 +63,8 @@ class ControllerScanner {
                 pathVariables = parameters.extractParams(PATH_VARIABLE_FQN, ParamKind.PATH),
                 queryParams = parameters.extractParams(REQUEST_PARAM_FQN, ParamKind.QUERY),
                 headerParams = parameters.extractParams(REQUEST_HEADER_FQN, ParamKind.HEADER),
-                cookieParams = parameters.extractParams(COOKIE_VALUE_FQN, ParamKind.COOKIE)
+                cookieParams = parameters.extractParams(COOKIE_VALUE_FQN, ParamKind.COOKIE),
+                successStatus = method.modifierList.findAnnotation(RESPONSE_STATUS_FQN)?.statusCode()
             )
         }
     }
@@ -166,6 +167,12 @@ class ControllerScanner {
 
     private fun PsiAnnotation.attributeText(name: String): String? =
         findDeclaredAttributeValue(name)?.text?.let { trimQuotes(it) }?.takeIf { it.isNotBlank() }
+
+    // Spring is not on the plugin classpath and compiled enum constants expose no arguments, hence the name map.
+    private fun PsiAnnotation.statusCode(): Int? {
+        val text = (findDeclaredAttributeValue("value") ?: findDeclaredAttributeValue("code"))?.text ?: return null
+        return text.toIntOrNull() ?: HTTP_STATUS_CODES[text.substringAfterLast('.')]
+    }
 
     private fun PsiField.resolvedJsonName(): String {
         val declared = jacksonProperty()
@@ -343,9 +350,18 @@ class ControllerScanner {
         private const val SCHEMA_FQN = "io.swagger.v3.oas.annotations.media.Schema"
         private const val TAG_FQN = "io.swagger.v3.oas.annotations.tags.Tag"
         private const val PARAMETER_FQN = "io.swagger.v3.oas.annotations.Parameter"
+        private const val RESPONSE_STATUS_FQN = "org.springframework.web.bind.annotation.ResponseStatus"
         private const val MAX_NESTING_DEPTH = 5
         private val JDK_PACKAGE_PREFIXES = listOf(
             "java.", "javax.", "jakarta.", "kotlin.", "org.springframework."
+        )
+
+        private val HTTP_STATUS_CODES = mapOf(
+            "CONTINUE" to 100, "SWITCHING_PROTOCOLS" to 101, "PROCESSING" to 102, "EARLY_HINTS" to 103,
+            "OK" to 200, "CREATED" to 201, "ACCEPTED" to 202, "NON_AUTHORITATIVE_INFORMATION" to 203, "NO_CONTENT" to 204, "RESET_CONTENT" to 205, "PARTIAL_CONTENT" to 206, "MULTI_STATUS" to 207, "ALREADY_REPORTED" to 208, "IM_USED" to 226,
+            "MULTIPLE_CHOICES" to 300, "MOVED_PERMANENTLY" to 301, "FOUND" to 302, "SEE_OTHER" to 303, "NOT_MODIFIED" to 304, "TEMPORARY_REDIRECT" to 307, "PERMANENT_REDIRECT" to 308,
+            "BAD_REQUEST" to 400, "UNAUTHORIZED" to 401, "PAYMENT_REQUIRED" to 402, "FORBIDDEN" to 403, "NOT_FOUND" to 404, "METHOD_NOT_ALLOWED" to 405, "NOT_ACCEPTABLE" to 406, "PROXY_AUTHENTICATION_REQUIRED" to 407, "REQUEST_TIMEOUT" to 408, "CONFLICT" to 409, "GONE" to 410, "LENGTH_REQUIRED" to 411, "PRECONDITION_FAILED" to 412, "PAYLOAD_TOO_LARGE" to 413, "CONTENT_TOO_LARGE" to 413, "URI_TOO_LONG" to 414, "UNSUPPORTED_MEDIA_TYPE" to 415, "REQUESTED_RANGE_NOT_SATISFIABLE" to 416, "EXPECTATION_FAILED" to 417, "I_AM_A_TEAPOT" to 418, "UNPROCESSABLE_ENTITY" to 422, "UNPROCESSABLE_CONTENT" to 422, "LOCKED" to 423, "FAILED_DEPENDENCY" to 424, "TOO_EARLY" to 425, "UPGRADE_REQUIRED" to 426, "PRECONDITION_REQUIRED" to 428, "TOO_MANY_REQUESTS" to 429, "REQUEST_HEADER_FIELDS_TOO_LARGE" to 431, "UNAVAILABLE_FOR_LEGAL_REASONS" to 451,
+            "INTERNAL_SERVER_ERROR" to 500, "NOT_IMPLEMENTED" to 501, "BAD_GATEWAY" to 502, "SERVICE_UNAVAILABLE" to 503, "GATEWAY_TIMEOUT" to 504, "HTTP_VERSION_NOT_SUPPORTED" to 505, "VARIANT_ALSO_NEGOTIATES" to 506, "INSUFFICIENT_STORAGE" to 507, "LOOP_DETECTED" to 508, "BANDWIDTH_LIMIT_EXCEEDED" to 509, "NOT_EXTENDED" to 510, "NETWORK_AUTHENTICATION_REQUIRED" to 511,
         )
 
         private val NOT_NULL_ANNOTATIONS = listOf(

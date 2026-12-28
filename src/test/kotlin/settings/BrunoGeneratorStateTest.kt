@@ -89,4 +89,19 @@ class BrunoGeneratorStateTest {
             assertEquals(FolderStrategy.valueOf(name), loaded.folderStrategy)
         }
     }
+
+    @Test
+    fun `assertions are off by default and stay off for xml written by older versions`() {
+        assertEquals(false, BrunoGeneratorState().generateAssertions)
+        val xml = SAXBuilder().build("<BrunoGeneratorState />".reader()).rootElement
+
+        assertEquals(false, XmlSerializer.deserialize(xml, BrunoGeneratorState::class.java).generateAssertions)
+    }
+
+    @Test
+    fun `enabled assertions survive an xml round trip`() {
+        val xml = XmlSerializer.serialize(BrunoGeneratorState().apply { generateAssertions = true })
+
+        assertEquals(true, XmlSerializer.deserialize(xml, BrunoGeneratorState::class.java).generateAssertions)
+    }
 }

@@ -54,6 +54,7 @@ class BrunoGeneratorState {
     var regenerationMode: RegenerationMode = RegenerationMode.OVERWRITE
     var authMode: AuthMode = AuthMode.NONE
     var folderStrategy: FolderStrategy = FolderStrategy.BY_URL_PATH
+    var generateAssertions: Boolean = false
 }
 
 fun BrunoGeneratorState.resolvedDefaultBaseUrl(): String =

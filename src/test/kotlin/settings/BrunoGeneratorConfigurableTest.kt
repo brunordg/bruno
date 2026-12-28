@@ -54,4 +54,19 @@ class BrunoGeneratorConfigurableTest : BasePlatformTestCase() {
         configurable.reset()
         assertFalse(configurable.isModified)
     }
+
+    fun `test assertions checkbox persists on apply and resets`() {
+        val state = BrunoGeneratorSettings.getInstance(project).state
+
+        configurable.setGenerateAssertions(true)
+        assertTrue(configurable.isModified)
+        configurable.apply()
+
+        assertTrue(state.generateAssertions)
+        assertFalse(configurable.isModified)
+
+        state.generateAssertions = false
+        configurable.reset()
+        assertFalse(configurable.isModified)
+    }
 }

@@ -12,6 +12,7 @@ import com.codeteam.ui.description
 import com.codeteam.ui.label
 import com.codeteam.writer.composeCollectionName
 import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.ui.components.JBRadioButton
@@ -39,6 +40,7 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
     private var collectionNamePrefixField: JBTextField? = null
     private var collectionNameSuffixField: JBTextField? = null
     private var authModeCombo: ComboBox<AuthMode>? = null
+    private var generateAssertionsCheckBox: JBCheckBox? = null
 
     override fun getDisplayName(): String = MyMessageBundle.message("settings.displayName")
 
@@ -120,6 +122,10 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
                 row("Authentication:") {
                     cell(newAuthModeCombo)
                 }.rowComment("Collection-level auth inherited by every request. Fill token / username / password / apiKey per environment")
+                row {
+                    generateAssertionsCheckBox =
+                        checkBox(MyMessageBundle.message("settings.generateAssertions")).component
+                }.rowComment(MyMessageBundle.message("settings.generateAssertions.comment"))
             }
         }
         reset()
@@ -141,6 +147,10 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
 
     internal fun selectRegenerationMode(mode: RegenerationMode) {
         regenerationRadios[mode]?.isSelected = true
+    }
+
+    internal fun setGenerateAssertions(enabled: Boolean) {
+        generateAssertionsCheckBox?.isSelected = enabled
     }
 
     private fun refreshEnvironmentChoices() {
@@ -178,7 +188,8 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
             currentCollectionNameSuffixField.text.trim() != settings.state.collectionNameSuffix ||
             selectedRegenerationMode() != settings.state.regenerationMode ||
             selectedAuthMode() != settings.state.authMode ||
-            selectedFolderStrategy() != settings.state.folderStrategy
+            selectedFolderStrategy() != settings.state.folderStrategy ||
+            generateAssertionsCheckBox?.isSelected != settings.state.generateAssertions
     }
 
     private fun selectedDefaultEnvironment(): String =
@@ -218,6 +229,7 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
         settings.state.regenerationMode = selectedRegenerationMode()
         settings.state.authMode = selectedAuthMode()
         settings.state.folderStrategy = selectedFolderStrategy()
+        settings.state.generateAssertions = generateAssertionsCheckBox?.isSelected == true
     }
 
     override fun reset() {
@@ -229,6 +241,7 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
         regenerationRadios[settings.state.regenerationMode]?.isSelected = true
         authModeCombo?.selectedItem = settings.state.authMode
         folderStrategyRadios[settings.state.folderStrategy]?.isSelected = true
+        generateAssertionsCheckBox?.isSelected = settings.state.generateAssertions
         refreshEnvironmentChoices()
         defaultEnvironmentCombo?.selectedItem = settings.state.defaultEnvironmentName
         refreshNamePreview()

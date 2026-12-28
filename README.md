@@ -17,6 +17,7 @@ The plugin scans Spring MVC endpoints, detects HTTP methods, paths, and request 
 - Configurable folder strategy for organizing requests — **By URL path** (default, nests folders mirroring the endpoint path), **By controller** (one folder per controller class), **By tag** (one folder per OpenAPI `@Tag`), or **Flat** (all requests directly under `requests/`); pick it per generation in the dialog or set the persisted default in Settings
 - Configurable environments (Settings > Tools > Bruno Generator) — starts with a single `dev` environment, and you can add as many as you need
 - Configurable authentication (None, Bearer, Basic, API Key): sets collection-level auth that every request inherits, with credential variables (`token` / `username`+`password` / `apiKey`) provisioned per environment for you to fill in (per-endpoint auth exceptions and Spring Security detection are out of scope)
+- Optional status assertions (off by default): each request gets an `assert` block expecting the handler `@ResponseStatus`, else `201` for `POST` and `200` for other methods, turning the collection into a smoke test. In Add-only mode existing files are not touched. Response bodies are not asserted
 - Optional output directory setting, so the collection can be generated outside the project root
 - Reduces repetitive manual setup when documenting or testing APIs
 
@@ -88,6 +89,7 @@ O plugin analisa endpoints Spring MVC, identifica métodos HTTP, rotas e parâme
 - Estratégia de agrupamento configurável para organizar os requests — **Por rota (URL)** (padrão, aninha pastas espelhando a rota do endpoint), **Por controller** (uma pasta por classe de controller), **Por tag** (uma pasta por `@Tag` do OpenAPI) ou **Plano** (todos os requests direto em `requests/`); escolha por geração no diálogo ou defina o padrão persistido nas Configurações
 - Ambientes configuráveis (Settings > Tools > Bruno Generator) — começa com um único ambiente `dev`, e você pode adicionar quantos precisar
 - Autenticação configurável (None, Bearer, Basic, API Key): define a auth no nível da collection que todo request herda, com variáveis de credencial (`token` / `username`+`password` / `apiKey`) provisionadas por ambiente para você preencher (exceções de auth por endpoint e detecção de Spring Security estão fora do escopo)
+- Asserts de status opcionais (desligados por padrão): cada request ganha um bloco `assert` esperando o `@ResponseStatus` do handler ou, sem ele, `201` para `POST` e `200` para os demais métodos, transformando a collection em um teste de fumaça. No modo Add-only os arquivos existentes não são alterados. O corpo da resposta não é verificado
 - Diretório de saída opcional, permitindo gerar a collection fora da raiz do projeto
 - Reduz o trabalho manual repetitivo na documentação e no teste de APIs
 

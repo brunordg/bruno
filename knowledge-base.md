@@ -189,6 +189,7 @@ Métodos públicos:
 - `fun computeDiff(projectRoot, endpoints, settings, outputRoot = projectRoot): CollectionDiff` — **somente leitura**, não escreve nem apaga nada.
 - `fun writeCollection(projectRoot, endpoints, settings, outputRoot = projectRoot): Path` — escreve `bruno.json`, `collection.bru`, `environments/*.bru`, `requests/**/*.bru`, e remove (`prune`) arquivos `.bru` que não correspondem mais aos endpoints/ambientes atuais.
 - Estratégias de pasta (`FolderStrategy`, só a pasta muda; o nome do arquivo é estável): `BY_URL_PATH` (padrão), `BY_CONTROLLER`, `FLAT` e `BY_TAG` (`requests/<slug(tag)>/`; sem tag, ou com slug vazio, usa a pasta do controller).
+- Asserts de status (`generateAssertions`, padrão `false`): bloco `assert { res.status: eq <código> }`. O código vem de `Endpoint.successStatus` (`@ResponseStatus` do handler; anotação na classe não é lida) ou, sem ele, 201 para POST e 200 para os demais. No Add-only só arquivos novos recebem o bloco.
 
 Fonte: `src/main/kotlin/writer/BrunoWriter.kt:16-89`.
 

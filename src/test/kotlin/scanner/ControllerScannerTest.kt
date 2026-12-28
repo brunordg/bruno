@@ -548,4 +548,44 @@ class ControllerScannerTest : BasePlatformTestCase() {
         assertFalse(captionPart.isFile)
         assertFalse(captionPart.required)
     }
+
+    fun `test reads the success status declared by ResponseStatus`() {
+        myFixture.addFileToProject(
+            "StatusController.java",
+            """
+            import org.springframework.http.HttpStatus;
+            import org.springframework.web.bind.annotation.*;
+            import static org.springframework.http.HttpStatus.ACCEPTED;
+
+            @RestController
+            public class StatusController {
+                @DeleteMapping("/enum")
+                @ResponseStatus(HttpStatus.NO_CONTENT)
+                public void qualified() {}
+
+                @PostMapping("/static-import")
+                @ResponseStatus(code = ACCEPTED)
+                public void staticImport() {}
+
+                @GetMapping("/absent")
+                public void absent() {}
+
+                @GetMapping("/invalid")
+                @ResponseStatus(HttpStatus.BOGUS)
+                public void invalid() {}
+
+                @GetMapping("/reason-only")
+                @ResponseStatus(reason = "x")
+                public void reasonOnly() {}
+            }
+            """.trimIndent()
+        )
+
+        val statuses = ControllerScanner().scan(project).associate { it.path to it.successStatus }
+
+        assertEquals(
+            mapOf("/enum" to 204, "/static-import" to 202, "/absent" to null, "/invalid" to null, "/reason-only" to null),
+            statuses
+        )
+    }
 }

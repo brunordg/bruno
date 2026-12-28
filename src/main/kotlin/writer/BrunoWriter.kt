@@ -99,7 +99,7 @@ class BrunoWriter {
             // Add-only preserves existing (possibly hand-edited) request files.
             if (addOnly && Files.exists(requestFile)) return@forEachIndexed
             requestFile.parent.createDirectories()
-            requestFile.writeText(requestContent(endpoint, index + 1, settings.authMode))
+            requestFile.writeText(requestContent(endpoint, index + 1, settings))
         }
 
         // Add-only never deletes, so pruning is skipped entirely in that mode.
@@ -192,7 +192,8 @@ class BrunoWriter {
         }
     }
 
-    private fun requestContent(endpoint: Endpoint, seq: Int, authMode: AuthMode): String {
+    private fun requestContent(endpoint: Endpoint, seq: Int, settings: BrunoGeneratorState): String {
+        val authMode = settings.authMode
         val verbLower = endpoint.httpMethod.lowercase()
         val name = endpoint.summary?.let(::collapseWhitespace) ?: "${endpoint.httpMethod} ${endpoint.path}"
         val urlPath = toBrunoUrlPath(endpoint.path)
@@ -256,6 +257,14 @@ class BrunoWriter {
                     appendLine("}")
                 }
                 BodyKind.NONE -> {}
+            }
+
+            if (settings.generateAssertions) {
+                val status = endpoint.successStatus ?: if (endpoint.httpMethod == "POST") 201 else 200
+                appendLine()
+                appendLine("assert {")
+                appendLine("  res.status: eq $status")
+                appendLine("}")
             }
 
             val docLines = buildList {
