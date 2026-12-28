@@ -6,12 +6,12 @@ Define como parâmetros de paginação do Spring Data (`Pageable`) aparecem como
 
 ### Requirement: Pageable expands to paging query parameters
 
-A handler parameter of type `Pageable` SHALL produce optional query parameters `page`, `size` and `sort` in the generated request. `page` SHALL use `0` and `size` SHALL use `20`, unless `@PageableDefault(size = n)` is present, in which case `size` SHALL use `n`. `sort` SHALL be generated without a value.
+A handler parameter of type `Pageable` SHALL produce query parameters `page`, `size` and `sort` in the generated request: `page` and `size` enabled (part of the URL), `sort` disabled. `page` SHALL use `0` and `size` SHALL use `20`, unless `@PageableDefault(size = n)` is present, in which case `size` SHALL use `n`. `sort` SHALL be generated without a value.
 
 #### Scenario: Plain Pageable
 
 - **WHEN** a GET handler has a `Pageable` parameter
-- **THEN** the request has query params `page=0` and `size=20`, and a `sort` param
+- **THEN** the URL has `?page=0&size=20`, and `sort` is a disabled param without value
 
 #### Scenario: PageableDefault size
 

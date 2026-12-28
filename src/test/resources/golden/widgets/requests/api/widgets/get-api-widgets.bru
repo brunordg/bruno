@@ -1,0 +1,21 @@
+meta {
+  name: GET /api/widgets
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/widgets?page=0&size=50
+  auth: none
+}
+
+params:query {
+  page: 0
+  size: 50
+  ~sort: 
+}
+
+headers {
+  Accept: application/json
+}
+

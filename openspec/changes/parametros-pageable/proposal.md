@@ -6,7 +6,7 @@ Endpoints Spring Data costumam receber `Pageable` (sem `@RequestParam`) e o scan
 
 ## What Changes
 
-- Parâmetro do tipo `org.springframework.data.domain.Pageable` (ou `PageRequest`) vira três query params opcionais: `page`, `size`, `sort`.
+- Parâmetro do tipo `org.springframework.data.domain.Pageable` (ou `PageRequest`) vira três query params: `page` e `size` habilitados, `sort` desabilitado.
 - Os valores seguem a regra existente de paginação (`page=0`, `size=20`); `sort` vem vazio/desabilitado.
 - `@PageableDefault(size = n)` ajusta o `size` de exemplo.
 - Fora de escopo: `Sort` isolado, `Specification`, e `Page<T>` como resposta.

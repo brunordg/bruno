@@ -89,6 +89,7 @@ O zip fica em `build/distributions/` e a tarefa `copyPluginToRoot` também o cop
 ## Armadilhas já encontradas
 
 - **Bytecode Java 21 com JDK 25:** compilar com alvo mais novo gera um plugin que compila e empacota, mas falha ao carregar na IDE. Veja "Tecnologias e versões".
+- **Stubs em subpastas no fixture de teste** (ex.: `org/springframework/...`) fazem o `tearDown` falhar com `ExceptionInInitializerError` em `VueServices`. Crie o stub na raiz, com `package`, e importe a classe pelo nome (import com `*` não resolve).
 - **Gradle sempre com `--no-daemon` e via `bash ./gradlew`**, como nos comandos acima. O motivo do `--no-daemon` não está registrado em lugar nenhum do repositório; cada execução paga a inicialização do Gradle.
 - **`buildPlugin` usa `copyPluginToRoot` escrito à mão**, e não uma tarefa `Copy` para a raiz: uma `Copy` declararia o projeto inteiro como saída e conflitaria com `test` e `verifyPlugin`.
 - **Regenerar em modo Overwrite muda valores de exemplo** já gerados (os valores são aleatórios/dinâmicos); no modo Add-only as edições manuais são preservadas.
