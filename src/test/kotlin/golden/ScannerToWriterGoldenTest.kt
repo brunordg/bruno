@@ -61,6 +61,8 @@ class ScannerToWriterGoldenTest : BasePlatformTestCase() {
         myFixture.addFileToProject(
             "WidgetController.java",
             """
+            import org.springframework.data.domain.Pageable;
+            import org.springframework.data.web.PageableDefault;
             import org.springframework.web.bind.annotation.*;
 
             @RestController
@@ -76,12 +78,25 @@ class ScannerToWriterGoldenTest : BasePlatformTestCase() {
                     return null;
                 }
 
+                @GetMapping
+                public Object list(@PageableDefault(size = 50) Pageable pageable) {
+                    return null;
+                }
+
                 @PostMapping
                 public Object create(@RequestBody CreateWidgetRequest body) {
                     return null;
                 }
             }
             """.trimIndent()
+        )
+        myFixture.addFileToProject(
+            "Pageable.java",
+            "package org.springframework.data.domain; public interface Pageable {}"
+        )
+        myFixture.addFileToProject(
+            "PageableDefault.java",
+            "package org.springframework.data.web; public @interface PageableDefault { int size() default 10; }"
         )
         myFixture.addFileToProject(
             "CreateWidgetRequest.java",

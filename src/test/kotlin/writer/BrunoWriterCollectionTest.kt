@@ -1,5 +1,9 @@
 package writer
 
+import org.junit.Assert.assertTrue
+import com.codeteam.model.RequestParameter
+import com.codeteam.model.ParamKind
+import kotlin.io.path.readText
 import com.codeteam.model.*
 import com.codeteam.settings.AuthMode
 import com.codeteam.settings.BrunoEnvironment
@@ -681,5 +685,32 @@ class BrunoWriterCollectionTest {
         assertTrue(requestText.contains("?page=0&size=20"))
         assertTrue(requestText.contains("\"startDateTime\": \"{{randomStartDateTime}}\""))
         assertTrue(requestText.contains("\"endDateTime\": \"{{randomEndDateTime}}\""))
+    }
+
+    @Test
+    fun `paging params go to the url and the empty sort stays disabled`() {
+        val endpoint = Endpoint(
+            httpMethod = "GET",
+            path = "/items",
+            handlerName = "list",
+            hasRequestBody = false,
+            queryParams = listOf(
+                RequestParameter("page", ParamKind.QUERY, "int", required = true, defaultValue = "0"),
+                RequestParameter("size", ParamKind.QUERY, "int", required = true, defaultValue = "20"),
+                RequestParameter("sort", ParamKind.QUERY, "String", required = false, defaultValue = "")
+            )
+        )
+        val projectRoot = Files.createTempDirectory("paging")
+
+        val brunoRoot = BrunoWriter().writeCollection(
+            projectRoot,
+            listOf(endpoint),
+            BrunoGeneratorState(),
+            folderStrategy = FolderStrategy.FLAT
+        )
+
+        val request = brunoRoot.resolve("requests/get-items.bru").readText()
+        assertTrue(request.contains("url: {{baseUrl}}/items?page=0&size=20\n"))
+        assertTrue(request.contains("params:query {\n  page: 0\n  size: 20\n  ~sort: \n}"))
     }
 }

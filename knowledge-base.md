@@ -383,6 +383,14 @@ Comportamento: o nome vem do atributo `value` ou `name` da anotação, se declar
 
 Fonte: `src/main/kotlin/scanner/ControllerScanner.kt:105-124` (`extractParams`). Classe: `ControllerScanner`.
 
+### REGRA: `Pageable` vira query params de paginação
+
+Descrição: parâmetro do tipo `Pageable` ou `PageRequest` (Spring Data, comparado pelo nome qualificado) não tem `@RequestParam`. Spec: `pageable-parameters`.
+
+Comportamento: gera `page=0` e `size=20` habilitados (entram na URL) e `sort` desabilitado e vazio. `@PageableDefault(size = n)`, com `n` numérico maior que zero, troca o `size`; a forma `@PageableDefault(n)` e constantes não são lidas. Um `@RequestParam` com o mesmo nome prevalece.
+
+Fonte: `ControllerScanner.pageableParams`.
+
 ### REGRA: Restrições de Bean Validation lidas do campo
 
 Descrição: para cada campo de `@RequestBody`, o scanner procura anotações de `jakarta.validation.constraints` **ou** `javax.validation.constraints` (compatibilidade com ambos os namespaces).

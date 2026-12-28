@@ -1,6 +1,7 @@
 package scanner
 
 import com.codeteam.model.BodyKind
+import com.codeteam.model.RequestParameter
 import com.codeteam.scanner.ControllerScanner
 import com.fasterxml.jackson.annotation.JsonProperty
 import io.swagger.v3.oas.annotations.Operation
@@ -547,5 +548,90 @@ class ControllerScannerTest : BasePlatformTestCase() {
         val captionPart = postEndpoint.multipartParts.first { it.name == "caption" }
         assertFalse(captionPart.isFile)
         assertFalse(captionPart.required)
+    }
+
+    fun `test expands a Pageable parameter into page, size and sort`() {
+        val queryParams = scanQueryParams("Pageable pageable")
+
+        assertEquals(listOf("page" to "0", "size" to "20", "sort" to ""), queryParams.map { it.name to it.defaultValue })
+        assertEquals(listOf(true, true, false), queryParams.map { it.required })
+    }
+
+    fun `test expands a PageRequest parameter too`() {
+        assertEquals(listOf("page", "size", "sort"), scanQueryParams("PageRequest page").map { it.name })
+    }
+
+    fun `test keeps explicit request params next to the paging ones`() {
+        val queryParams = scanQueryParams("@RequestParam String name, Pageable pageable")
+
+        assertEquals(listOf("name", "page", "size", "sort"), queryParams.map { it.name })
+    }
+
+    fun `test an explicit request param wins over the paging one with the same name`() {
+        val queryParams = scanQueryParams("@RequestParam(defaultValue = \"3\") int page, Pageable pageable")
+
+        assertEquals(listOf("page" to "3", "size" to "20", "sort" to ""), queryParams.map { it.name to it.defaultValue })
+    }
+
+    fun `test PageableDefault size replaces the example size`() {
+        assertEquals("50", pageSize("@PageableDefault(size = 50) Pageable pageable"))
+        assertEquals("1", pageSize("@PageableDefault(size = 1) Pageable pageable"))
+    }
+
+    fun `test PageableDefault with an unusable size keeps 20`() {
+        assertEquals("20", pageSize("@PageableDefault(size = 0) Pageable pageable"))
+        assertEquals("20", pageSize("@PageableDefault(size = -1) Pageable pageable"))
+        assertEquals("20", pageSize("@PageableDefault(size = Unknown.SIZE) Pageable pageable"))
+        assertEquals("20", pageSize("@PageableDefault(sort = \"name\") Pageable pageable"))
+    }
+
+    fun `test adds no paging params without a Pageable`() {
+        assertEquals(emptyList<String>(), scanQueryParams("").map { it.name })
+    }
+
+    private fun pageSize(parameters: String): String? =
+        scanQueryParams(parameters).first { it.name == "size" }.defaultValue
+
+    private var listControllers = 0
+
+    // Each call scans its own controller, so one test can try several signatures.
+    // Spring Data is not on the plugin's classpath, so the fixture declares stubs for it.
+    private fun scanQueryParams(parameters: String): List<RequestParameter> {
+        if (listControllers == 0) addSpringDataStubs()
+        val number = ++listControllers
+        myFixture.addFileToProject(
+            "ListController$number.java",
+            """
+            import org.springframework.data.domain.PageRequest;
+            import org.springframework.data.domain.Pageable;
+            import org.springframework.data.web.PageableDefault;
+            import org.springframework.web.bind.annotation.*;
+
+            @RestController
+            public class ListController$number {
+                @GetMapping("/items$number")
+                public Object list($parameters) {
+                    return null;
+                }
+            }
+            """.trimIndent()
+        )
+
+        return ControllerScanner().scan(project).single { it.path == "/items$number" }.queryParams
+    }
+
+    private fun addSpringDataStubs() {
+        myFixture.addFileToProject(
+            "Pageable.java",
+            "package org.springframework.data.domain; public interface Pageable {}"
+        )
+        myFixture.addFileToProject(
+            "PageRequest.java",
+            "package org.springframework.data.domain; public class PageRequest implements Pageable {}"
+        )
+        myFixture.addFileToProject(
+            "PageableDefault.java",
+            "package org.springframework.data.web; public @interface PageableDefault { int size() default 10; String[] sort() default {}; }"
+        )
     }
 }
