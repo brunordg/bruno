@@ -11,7 +11,7 @@
 ## Decisions
 
 - Comparar o tipo pelo FQN `org.springframework.data.domain.Pageable`; sem dependência de compilação. Os testes usam um stub no fixture (como os jars já anexados).
-- Gerar `RequestParameter(name, QUERY, type, required = false)` para os três, em `queryParams`, para o writer não mudar. `sort` fica desabilitado (opcional sem valor), no estilo dos opcionais atuais.
+- Gerar `RequestParameter(name, QUERY, type, ...)` em `queryParams`, para o writer não mudar: `page` e `size` com `required = true` (vão na URL) e `sort` com `required = false` e valor vazio (sai `~sort:`).
 - `@PageableDefault.size` lido como texto numérico; inválido ignora e usa 20.
 
 ## Risks / Trade-offs

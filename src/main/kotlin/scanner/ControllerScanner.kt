@@ -61,7 +61,9 @@ class ControllerScanner {
                 requestBodyFields = requestBodyFields,
                 multipartParts = multipartParts,
                 pathVariables = parameters.extractParams(PATH_VARIABLE_FQN, ParamKind.PATH),
-                queryParams = parameters.extractParams(REQUEST_PARAM_FQN, ParamKind.QUERY),
+                // An explicit @RequestParam wins over the paging param of the same name.
+                queryParams = (parameters.extractParams(REQUEST_PARAM_FQN, ParamKind.QUERY) + method.pageableParams())
+                    .distinctBy { it.name },
                 headerParams = parameters.extractParams(REQUEST_HEADER_FQN, ParamKind.HEADER),
                 cookieParams = parameters.extractParams(COOKIE_VALUE_FQN, ParamKind.COOKIE),
                 successStatus = method.modifierList.findAnnotation(RESPONSE_STATUS_FQN)?.statusCode()
@@ -116,6 +118,24 @@ class ControllerScanner {
                 description = parameter.modifierList?.findAnnotation(PARAMETER_FQN)?.attributeText("description")
             )
         }
+    }
+
+    // Spring Data binds Pageable from the query string without any @RequestParam.
+    private fun PsiMethod.pageableParams(): List<RequestParameter> {
+        val pageable = parameterList.parameters.firstOrNull {
+            (it.type as? PsiClassType)?.resolve()?.qualifiedName in PAGEABLE_FQNS
+        } ?: return emptyList()
+
+        val declaredSize = pageable.modifierList?.findAnnotation(PAGEABLE_DEFAULT_FQN)
+            ?.attributeText("size")?.toIntOrNull()?.takeIf { it > 0 }
+        val size = declaredSize ?: DEFAULT_PAGE_SIZE
+
+        return listOf(
+            RequestParameter("page", ParamKind.QUERY, "int", required = true, defaultValue = "0"),
+            RequestParameter("size", ParamKind.QUERY, "int", required = true, defaultValue = "$size"),
+            // Empty value: the valid sort properties depend on the entity.
+            RequestParameter("sort", ParamKind.QUERY, "String", required = false, defaultValue = "")
+        )
     }
 
     private fun PsiMethod.requestBodyParameter(): PsiParameter? {
@@ -351,6 +371,12 @@ class ControllerScanner {
         private const val TAG_FQN = "io.swagger.v3.oas.annotations.tags.Tag"
         private const val PARAMETER_FQN = "io.swagger.v3.oas.annotations.Parameter"
         private const val RESPONSE_STATUS_FQN = "org.springframework.web.bind.annotation.ResponseStatus"
+        private const val PAGEABLE_DEFAULT_FQN = "org.springframework.data.web.PageableDefault"
+        private val PAGEABLE_FQNS = setOf(
+            "org.springframework.data.domain.Pageable",
+            "org.springframework.data.domain.PageRequest"
+        )
+        private const val DEFAULT_PAGE_SIZE = 20
         private const val MAX_NESTING_DEPTH = 5
         private val JDK_PACKAGE_PREFIXES = listOf(
             "java.", "javax.", "jakarta.", "kotlin.", "org.springframework."
