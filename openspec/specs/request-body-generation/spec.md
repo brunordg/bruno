@@ -51,3 +51,12 @@ The resolution of property names and the omission of ignored fields SHALL apply 
 
 - **WHEN** a request body contains a nested object whose fields include a `@JsonProperty("zip_code")` rename and a `@JsonIgnore` field
 - **THEN** the nested object in the generated JSON uses `"zip_code"` and omits the ignored field
+
+### Requirement: The body keeps the shape of the parameter
+
+A `@RequestBody` that is a collection or array SHALL be written as a JSON array with one element of the element type; a map SHALL be written as `{}`; a single value SHALL be written as that value. A handler without `@RequestBody` or multipart parameters SHALL have no body. `transient` fields SHALL be omitted.
+
+#### Scenario: List body
+
+- **WHEN** the body is `List<Dto>`
+- **THEN** the JSON is an array holding one example `Dto`

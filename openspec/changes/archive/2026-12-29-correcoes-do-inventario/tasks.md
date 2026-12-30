@@ -8,4 +8,4 @@
 - [x] 3.1 Settings, diálogo, ação, textos
 
 ## 4. Fechamento
-- [ ] 4.1 Specs, documentação, notas de versão
+- [x] 4.1 Specs, documentação, notas de versão

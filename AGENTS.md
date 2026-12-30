@@ -19,15 +19,16 @@ Plugin do IntelliJ IDEA, escrito em Kotlin, para desenvolvedores de APIs Spring 
 
 - Kotlin + Gradle (Kotlin DSL), plugin `org.jetbrains.intellij.platform`; IntelliJ Platform **2025.3.1** (`platformVersion` em `gradle.properties`), `pluginSinceBuild=253`, Gradle 9.7.0.
 - O build roda no **JDK 25**, mas o bytecode precisa ficar em **Java 21**, porque a JBR da IDE 2025.3.1 é JDK 21; senão dá `UnsupportedClassVersionError` ao carregar o plugin. O override do `jvmTarget` do Kotlin fica em `afterEvaluate` de propósito (o plugin do IntelliJ define o próprio alvo durante a avaliação e venceria um bloco no topo). Não mova.
-- Plugin bundled `com.intellij.java`. Versões das libs de teste: `build.gradle.kts`.
+- Plugin bundled `com.intellij.java`; `snakeyaml` vai dentro do plugin para ler `application.yml`. Versões das libs de teste: `build.gradle.kts`.
 - Configuration cache e build cache do Gradle ligados.
 
 ### Dados e contratos que NÃO podem mudar
 
 - **Estado persistido** (arquivo `bruno-generator.xml` na pasta de configuração do projeto, normalmente `.idea/` — local exato não verificado; serviço `BrunoGeneratorSettings`, `@State(name = "BrunoGeneratorSettings")`): campos de `BrunoGeneratorState` (`environments`, `defaultEnvironmentName`, `outputDirectory`, `collectionName`, `collectionNamePrefix`, `collectionNameSuffix`, `regenerationMode`, `authMode`, `folderStrategy`, `generateAssertions`) e nomes dos enums (`RegenerationMode`, `AuthMode`, `FolderStrategy`) são gravados em XML nos projetos dos usuários. Renomear perde a configuração deles.
 - **IDs do `plugin.xml`**: `com.codeteam.bruno` (plugin), `GenerateBrunoCollectionAction`, `com.codeteam.bruno.settings`, grupo de notificação `Bruno Generator`.
+- **Registro de geração** (`<coleção>/.bruno-generator`): um caminho relativo por linha; é o que o Overwrite usa para saber o que pode apagar. Mudar o formato faz o plugin deixar sobras nos projetos dos usuários.
 - **Layout da coleção gerada**: `bruno.json` (`version "1"`, `name`, `type "collection"`), `collection.bru`, `environments/<slug>.bru`, `requests/**/<slug-metodo-caminho>.bru`. O nome do arquivo é estável (slug de método + caminho) para a regeneração e o diff reconhecerem os arquivos já existentes; mudar o `slug()` ou o layout renomeia/remove arquivos nos projetos dos usuários.
-- **Variáveis da coleção**: `baseUrl` e as credenciais por modo de autenticação (`token`; `username` + `password`; `apiKey`, com header `X-API-Key`), mais as variáveis de data do script de pré-requisição (`randomDate`, `randomPastDate`, `randomFutureDate`, `randomDateTime`, `randomTime` e as variantes de início/fim) usadas pelos corpos gerados.
+- **Variáveis da coleção**: `baseUrl`, uma por placeholder sem valor no projeto, e as credenciais (em `vars:secret`) por modo de autenticação (`token`; `username` + `password`; `apiKey`, com header `X-API-Key`), mais as variáveis de data do script de pré-requisição (`randomDate`, `randomPastDate`, `randomFutureDate`, `randomDateTime`, `randomTime` e as variantes de início/fim) usadas pelos corpos gerados.
 - **Pasta de saída**: `<outputDirectory ou raiz do projeto>/<prefixo><nome><sufixo>` (prefixo padrão `bruno-`).
 
 ---
@@ -58,11 +59,11 @@ bash ./gradlew test --no-daemon --tests 'writer.BrunoWriterTest'        # uma cl
 bash ./gradlew test --no-daemon --tests 'writer.BrunoWriterTest.slug*'  # um método (padrão)
 ```
 
-- **Unidade (white box):** `writer/BrunoWriterTest`, `ExampleValuesTest`, `settings/*Test`, `ui/EndpointPresentationTest` são JUnit4 simples e chamam as funções diretamente.
-- **Com a plataforma IntelliJ:** `scanner/ControllerScannerTest` (`BasePlatformTestCase`) usa jars reais de Spring, Jackson, Validation e Swagger anexados ao fixture. Mudança no scanner exige teste com fixture.
+- **Unidade (white box):** `writer/BrunoWriterTest`, `ExampleValuesTest`, `settings/BrunoGeneratorStateTest`, `ui/EndpointPresentationTest` são JUnit4 simples e chamam as funções diretamente.
+- **Com a plataforma IntelliJ:** `scanner/ControllerScannerTest`, `scanner/ControllerScannerUrlTest` e `settings/BrunoGeneratorConfigurableTest` (`BasePlatformTestCase`) usa jars reais de Spring, Jackson, Validation e Swagger anexados ao fixture. Mudança no scanner exige teste com fixture.
 - **Mais próximos de black box:** `writer/BrunoWriterCollectionTest` gera a coleção em disco e confere os arquivos resultantes; `GenerateBrunoCollectionActionTest` e `ui/EndpointSelectionDialogTest` exercitam a ação e o diálogo.
 - **Ponta a ponta (código Spring -> coleção):** `golden/ScannerToWriterGoldenTest` roda scanner + writer e compara a árvore gerada com `src/test/resources/golden/widgets`. Se a saída mudou de propósito, revise `build/golden-actual/bruno-widgets` (gravado a cada execução) e copie sobre a pasta golden.
-- `ui/UiScreenshotsTest` só roda com `-Dbruno.screenshots=<pasta>` e precisa de display; serve para gerar as imagens do README.
+- `ui/UiScreenshotsTest` só roda com `-Dbruno.screenshots=<pasta>` e precisa de display; serve para gerar as imagens do README (`JAVA_TOOL_OPTIONS="-Dbruno.screenshots=<pasta> -Djava.awt.headless=false"`).
 - Não existe teste do plugin dentro de uma IDE completa (o golden usa a plataforma de teste, não a IDE). Não verificado se os cenários de valores de borda/inválidos estão cobertos em todas as regras de `ExampleValues`; revise ao mexer nelas.
 
 ### Gerar o build
@@ -92,8 +93,10 @@ O zip fica em `build/distributions/` e a tarefa `copyPluginToRoot` também o cop
 - **Stubs em subpastas no fixture de teste** (ex.: `org/springframework/...`) fazem o `tearDown` falhar com `ExceptionInInitializerError` em `VueServices`. Crie o stub na raiz, com `package`, e importe a classe pelo nome (import com `*` não resolve).
 - **Gradle sempre com `--no-daemon` e via `bash ./gradlew`**, como nos comandos acima. O motivo do `--no-daemon` não está registrado em lugar nenhum do repositório; cada execução paga a inicialização do Gradle.
 - **`buildPlugin` usa `copyPluginToRoot` escrito à mão**, e não uma tarefa `Copy` para a raiz: uma `Copy` declararia o projeto inteiro como saída e conflitaria com `test` e `verifyPlugin`.
-- **Regenerar em modo Overwrite muda valores de exemplo** já gerados (os valores são aleatórios/dinâmicos); no modo Add-only as edições manuais são preservadas.
+- **Regenerar em modo Overwrite muda valores de exemplo** já gerados (os valores são aleatórios/dinâmicos); no modo Add-only as edições manuais são preservadas. Arquivos de ambiente são sempre mesclados, nunca regravados.
 - **Mudar a estratégia de pastas** reorganiza as pastas na primeira regeneração (o nome do arquivo é estável, a pasta não).
+- **`NoSuchMethodError` nos testes depois de mudar um `data class`** é compilação incremental desatualizada: rode `clean test --no-build-cache`.
+- **`cp` e `rm` podem estar com alias interativo** no shell; em comandos não interativos use `\cp -f` e `\rm -f`, senão eles travam esperando resposta.
 - O resultado do `test` pode vir de cache (`FROM-CACHE`); para forçar a execução use `--rerun-tasks` ou `cleanTest`.
 
 ---
@@ -101,6 +104,7 @@ O zip fica em `build/distributions/` e a tarefa `copyPluginToRoot` também o cop
 ## Limitações conhecidas e dívidas técnicas
 
 - Anotações Jackson de classe (`@JsonNaming`, `@JsonInclude`) não são suportadas; Swagger v2 também não (o `@Tag` só é lido para a estratégia de pastas `BY_TAG`, primeira tag apenas).
+- Na URL não são lidos: `WebMvcConfigurer.addPathPrefix`, `spring.data.rest.base-path`, variáveis de ambiente do sistema e perfis escolhidos só na linha de comando. Parâmetros de query sem anotação não são incluídos.
 - Autenticação é só no nível da coleção (Bearer, Basic, API Key); não há exceção por endpoint nem detecção do Spring Security.
 - Não há comentários `shortcut:` em `src/` (verificado com `grep`).
 

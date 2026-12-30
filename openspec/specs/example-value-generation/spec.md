@@ -212,6 +212,8 @@ Numeric fields and parameters named `page` or `pagina` SHALL get `0`. Numeric fi
 
 ### Requirement: Constraints refine generated values
 
+`@Past`/`@Future` apply to `LocalDate`, `LocalDateTime` and timestamp types, through `randomPast*`/`randomFuture*` variables. Numeric bounds may be constants or suffixed literals. Dynamic values are used with every HTTP method. A parameter of an enum type gets its first constant, and a parameter that no rule identifies gets `{{$randomLoremWord}}`, never an undefined variable.
+
 A numeric field annotated `@Positive` with no `@Min` SHALL get a value of at least 1 rather than a value that may be zero. A String field with `@Size(max)` of 10 or less and no name match SHALL get `{{$randomLoremWord}}` even if a longer value would otherwise apply.
 
 #### Scenario: Positive number without Min
