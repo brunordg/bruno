@@ -204,4 +204,28 @@ class BrunoWriterRegenerationTest {
         assertThrows(IllegalStateException::class.java) { writer.writeCollection(root, listOf(get("/a")), settings()) }
         assertEquals("keep", outside.text())
     }
+
+    @Test
+    fun `an environment the plugin cannot read safely is left untouched`() {
+        val env = writer.writeCollection(root, listOf(get("/a")), settings()).resolve("environments/dev.bru")
+        listOf("vars {\n  token: x\n", "vars {\n  token: x\n  }\n", "vars {}\n").forEach { content ->
+            Files.writeString(env, content)
+
+            writer.writeCollection(root, listOf(get("/a")), settings { authMode = AuthMode.BEARER })
+
+            assertEquals(content, env.text())
+        }
+    }
+
+    @Test
+    fun `merge accepts spaces after the brace and ignores lines of a multiline value`() {
+        val env = writer.writeCollection(root, listOf(get("/a")), settings()).resolve("environments/dev.bru")
+        val quotes = "'".repeat(3)
+        val note = "  note: $quotes\n    token:\n    baseUrl: in-note\n  $quotes\n"
+        Files.writeString(env, "vars { \n$note  baseUrl: old\n}\n")
+
+        writer.writeCollection(root, listOf(get("/a")), settings())
+
+        assertEquals("vars {\n$note  baseUrl: http://localhost:8080\n}\n", env.text())
+    }
 }

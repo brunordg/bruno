@@ -13,6 +13,8 @@ import com.codeteam.settings.resolvedDefaultBaseUrl
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -74,7 +76,7 @@ class BrunoWriter {
         plan.writes.forEach { (path, content) ->
             val file = plan.root.resolve(path)
             file.parent.createDirectories()
-            file.writeText(content)
+            replace(file, content)
         }
         plan.removals.forEach { delete(plan.root, it) }
         plan.root.resolve(RECORD_FILE).writeText(plan.record.sorted().joinToString("") { "$it\n" })
@@ -192,6 +194,23 @@ class BrunoWriter {
         relative.split('/').forEach { part ->
             path = path.resolve(part)
             check(!Files.isSymbolicLink(path)) { "Refusing to write through the symbolic link $path" }
+        }
+    }
+
+    // An interrupted write must not leave an environment, and its credentials, truncated.
+    private fun replace(file: Path, content: String) {
+        val temporary = Files.createTempFile(file.parent, ".bruno-", ".tmp")
+        try {
+            temporary.writeText(content)
+            // createTempFile is owner-only; keep the permissions the file had, or the usual ones.
+            if ("posix" in file.fileSystem.supportedFileAttributeViews()) {
+                val permissions = if (Files.exists(file)) Files.getPosixFilePermissions(file)
+                else PosixFilePermissions.fromString("rw-r--r--")
+                Files.setPosixFilePermissions(temporary, permissions)
+            }
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(temporary)
         }
     }
 
