@@ -38,7 +38,7 @@ O diálogo SHALL oferecer um campo de busca que filtra, sem diferenciar maiúscu
 O diálogo SHALL oferecer ações para selecionar todos os endpoints e para limpar a seleção.
 
 #### Scenario: Clear selection
-- **WHEN** o usuário aciona "Limpar seleção"
+- **WHEN** o usuário aciona "Clear"
 - **THEN** nenhum endpoint fica selecionado e o preview de diff é atualizado
 
 ### Requirement: Diff preview is shown as a folder tree with summary
@@ -67,7 +67,7 @@ O botão de confirmação SHALL indicar a quantidade de requests selecionadas (p
 - **THEN** o botão exibe "Generate 8 requests"
 
 ### Requirement: Folder strategy uses a segmented control
-O diálogo SHALL apresentar as três folder strategies como opções visíveis lado a lado, pré-selecionadas com o padrão das Settings, mantendo a atualização ao vivo do preview definida em `collection-regeneration`.
+O diálogo SHALL apresentar as quatro folder strategies como opções visíveis lado a lado, pré-selecionadas com o padrão das Settings, mantendo a atualização ao vivo do preview definida em `collection-regeneration`.
 
 #### Scenario: Switch strategy
 - **WHEN** o usuário seleciona "Flat"
@@ -79,3 +79,11 @@ Um duplo clique num endpoint SHALL abrir o método handler correspondente no edi
 #### Scenario: Double click
 - **WHEN** o usuário dá duplo clique em `POST /api/orders`
 - **THEN** o editor abre `OrderController` posicionado no método `create`
+
+### Requirement: Preview mostra alterações e o destino
+O preview SHALL contar e listar também os arquivos que serão alterados (`~`), e o diálogo SHALL mostrar o caminho completo da pasta de saída.
+
+#### Scenario: Ambiente alterado
+
+- **WHEN** o `baseUrl` muda nas Settings
+- **THEN** o preview lista o arquivo do ambiente como alterado

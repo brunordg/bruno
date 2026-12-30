@@ -2,71 +2,61 @@ package com.codeteam.writer
 
 import com.codeteam.model.BodyKind
 import com.codeteam.model.Endpoint
+import com.codeteam.model.ParamKind
 import com.codeteam.model.RequestBodyField
 import com.codeteam.model.RequestParameter
 import com.codeteam.settings.AuthMode
-import com.codeteam.settings.BrunoEnvironment
 import com.codeteam.settings.BrunoGeneratorState
 import com.codeteam.settings.FolderStrategy
 import com.codeteam.settings.RegenerationMode
 import com.codeteam.settings.resolvedDefaultBaseUrl
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 data class CollectionDiff(
     val added: List<String>,
     val removed: List<String>,
-    val unchanged: List<String>
+    val unchanged: List<String>,
+    val changed: List<String> = emptyList()
 )
 
+/** Lists what the generator created, so Overwrite never deletes a file it did not write. */
+private const val RECORD_FILE = ".bruno-generator"
+
 class BrunoWriter {
+
+    /** What a generation would do; the preview and the write both come from it. Paths use `/`. */
+    private class Plan(
+        val root: Path,
+        val writes: Map<String, String>,
+        val untouched: Set<String>,
+        val removals: List<String>,
+        val record: List<String>
+    )
 
     fun computeDiff(
         projectRoot: Path,
         endpoints: List<Endpoint>,
         settings: BrunoGeneratorState,
         outputRoot: Path = projectRoot,
-        folderStrategy: FolderStrategy = settings.folderStrategy
+        folderStrategy: FolderStrategy = settings.folderStrategy,
+        allEndpoints: List<Endpoint> = endpoints
     ): CollectionDiff {
-        val brunoRoot = outputRoot.resolve(resolveCollectionName(projectRoot, settings))
-        val requestsDir = brunoRoot.resolve("requests")
-        val environmentsDir = brunoRoot.resolve("environments")
-
-        val expectedRequests = endpoints.map { requestFilePath(requestsDir, it, folderStrategy) }
-        val expectedEnvironments = settings.environments.map { environmentsDir.resolve("${slug(it.name)}.bru") }
-        val expected = (expectedRequests + expectedEnvironments).map { it.normalize() }.toSet()
-
-        val existing = (existingBruFiles(requestsDir) + existingBruFiles(environmentsDir))
-            .map { it.normalize() }.toSet()
-
-        fun rel(path: Path) = brunoRoot.relativize(path).toString()
-
-        // Add-only never deletes, so nothing is reported as removed and every existing
-        // file stays as-is; only genuinely missing files are added.
-        if (settings.regenerationMode == RegenerationMode.ADD_ONLY) {
-            return CollectionDiff(
-                added = (expected - existing).map(::rel).sorted(),
-                removed = emptyList(),
-                unchanged = existing.map(::rel).sorted()
-            )
-        }
-
+        val plan = plan(projectRoot, endpoints, settings, outputRoot, folderStrategy, allEndpoints)
+        val (existing, added) = plan.writes.keys.partition { Files.exists(plan.root.resolve(it)) }
+        val (same, changed) = existing.partition { plan.root.resolve(it).readText() == plan.writes[it] }
         return CollectionDiff(
-            added = (expected - existing).map(::rel).sorted(),
-            removed = (existing - expected).map(::rel).sorted(),
-            unchanged = (expected intersect existing).map(::rel).sorted()
+            added = added.sorted(),
+            removed = plan.removals.sorted(),
+            unchanged = (same + plan.untouched).sorted(),
+            changed = changed.sorted()
         )
-    }
-
-    private fun existingBruFiles(dir: Path): Set<Path> {
-        if (!Files.exists(dir)) return emptySet()
-        Files.walk(dir).use { stream ->
-            return stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".bru") }
-                .toList()
-                .toSet()
-        }
     }
 
     fun writeCollection(
@@ -74,41 +64,166 @@ class BrunoWriter {
         endpoints: List<Endpoint>,
         settings: BrunoGeneratorState,
         outputRoot: Path = projectRoot,
-        folderStrategy: FolderStrategy = settings.folderStrategy
+        folderStrategy: FolderStrategy = settings.folderStrategy,
+        allEndpoints: List<Endpoint> = endpoints
     ): Path {
+        val plan = plan(projectRoot, endpoints, settings, outputRoot, folderStrategy, allEndpoints)
+        // Checked before the first write, so a link never leaves a half-generated collection.
+        (plan.writes.keys + plan.removals + RECORD_FILE).forEach { requireNoSymlink(plan.root, it) }
+
+        plan.root.resolve("requests").createDirectories()
+        plan.root.resolve("environments").createDirectories()
+        plan.writes.forEach { (path, content) ->
+            val file = plan.root.resolve(path)
+            file.parent.createDirectories()
+            replace(file, content)
+        }
+        plan.removals.forEach { delete(plan.root, it) }
+        plan.root.resolve(RECORD_FILE).writeText(plan.record.sorted().joinToString("") { "$it\n" })
+        return plan.root
+    }
+
+    fun collectionRoot(projectRoot: Path, settings: BrunoGeneratorState, outputRoot: Path): Path =
+        outputRoot.resolve(resolveCollectionName(projectRoot, settings))
+
+    private fun plan(
+        projectRoot: Path,
+        endpoints: List<Endpoint>,
+        settings: BrunoGeneratorState,
+        outputRoot: Path,
+        folderStrategy: FolderStrategy,
+        allEndpoints: List<Endpoint>
+    ): Plan {
         val collectionName = resolveCollectionName(projectRoot, settings)
-        val brunoRoot = outputRoot.resolve(collectionName)
-        val requestsDir = brunoRoot.resolve("requests")
-        val environmentsDir = brunoRoot.resolve("environments")
-
+        require(collectionName.isNotBlank() && isSafeNamePart(collectionName)) {
+            "Invalid collection name \"$collectionName\": it cannot contain / or \\, nor be . or .."
+        }
+        val root = collectionRoot(projectRoot, settings, outputRoot)
         val addOnly = settings.regenerationMode == RegenerationMode.ADD_ONLY
+        val writes = LinkedHashMap<String, String>()
+        val untouched = mutableSetOf<String>()
 
-        brunoRoot.createDirectories()
-        requestsDir.createDirectories()
+        // Add-only keeps existing (possibly hand-edited) files.
+        fun put(path: String, content: () -> String) {
+            if (addOnly && Files.exists(root.resolve(path))) untouched.add(path) else writes[path] = content()
+        }
+        put("bruno.json") { brunoJson(collectionName) }
+        val detected = endpoints.mapNotNull { it.localBaseUrl }.distinct().singleOrNull()
+        // Only the plugin's own default is replaced by what the project says.
+        fun baseUrlOf(configured: String) =
+            if (configured == DEFAULT_BASE_URL && detected != null) detected else configured
+        val defaultBaseUrl = baseUrlOf(settings.resolvedDefaultBaseUrl())
+        put("collection.bru") { collectionFileContent(settings, defaultBaseUrl) }
 
-        brunoRoot.resolve("bruno.json").writeText(brunoJson(collectionName))
-        brunoRoot.resolve("collection.bru").writeText(collectionFileContent(settings))
-
-        writeEnvironments(environmentsDir, settings.environments, settings.authMode)
-
-        // Deterministic ordering: stable file names come from method+path, and the
-        // meta `seq` comes from this sort order, never from the selection index.
-        val ordered = endpoints.sortedWith(compareBy<Endpoint> { it.path }.thenBy { it.httpMethod })
-        ordered.forEachIndexed { index, endpoint ->
-            val requestFile = requestFilePath(requestsDir, endpoint, folderStrategy)
-            // Add-only preserves existing (possibly hand-edited) request files.
-            if (addOnly && Files.exists(requestFile)) return@forEachIndexed
-            requestFile.parent.createDirectories()
-            requestFile.writeText(requestContent(endpoint, index + 1, settings))
+        // Environments are merged in both modes: they hold the values the user typed.
+        val environments = settings.environments.associateBy { "environments/${slug(it.name)}.bru" }
+        environments.forEach { (path, environment) ->
+            val file = root.resolve(path)
+            val existing = if (Files.exists(file)) file.readText() else null
+            writes[path] = environmentContent(
+                existing, baseUrlOf(environment.baseUrl), credentialKeys(settings.authMode),
+                endpoints.flatMap { it.variables }.distinct()
+            )
         }
 
-        // Add-only never deletes, so pruning is skipped entirely in that mode.
-        if (!addOnly) {
-            pruneStaleRequestFiles(requestsDir, ordered, folderStrategy)
-            pruneStaleEnvironmentFiles(environmentsDir, settings.environments)
+        val paths = requestPaths(endpoints, allEndpoints, folderStrategy)
+        val lastSeq = mutableMapOf<String, Int>()
+        endpoints.sortedWith(ENDPOINT_ORDER).forEachIndexed { index, endpoint ->
+            val path = paths.getValue(endpoint.key())
+            put(path) {
+                val folder = path.substringBeforeLast('/')
+                val seq = if (addOnly) {
+                    (lastSeq.getOrPut(folder) { highestSeq(root.resolve(folder)) } + 1)
+                        .also { lastSeq[folder] = it }
+                } else {
+                    index + 1
+                }
+                requestContent(endpoint, seq, settings, defaultBaseUrl)
+            }
         }
 
-        return brunoRoot
+        val previous = recordedFiles(root)
+        val expected = environments.keys + paths.filterKeys { key -> endpoints.any { it.key() == key } }.values
+        return Plan(
+            root = root,
+            writes = writes,
+            untouched = untouched + if (addOnly) existingBruFiles(root) - writes.keys else emptySet(),
+            removals = if (addOnly) emptyList() else previous - expected.toSet(),
+            record = if (addOnly) {
+                (previous + writes.keys.filter { it.endsWith(".bru") && '/' in it && !Files.exists(root.resolve(it)) })
+                    .distinct()
+            } else {
+                expected.distinct()
+            }
+        )
+    }
+
+    // The record lives in the project, so it is untrusted: only plain .bru paths inside
+    // requests/ or environments/ are ever considered for deletion.
+    private fun recordedFiles(root: Path): List<String> {
+        val record = root.resolve(RECORD_FILE)
+        if (!Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        return record.readText().lines().filter { line ->
+            (line.startsWith("requests/") || line.startsWith("environments/")) &&
+                line.endsWith(".bru") && '\\' !in line && ".." !in line.split('/') &&
+                Files.isRegularFile(root.resolve(line), LinkOption.NOFOLLOW_LINKS)
+        }
+    }
+
+    private fun existingBruFiles(root: Path): Set<String> = listOf("requests", "environments")
+        .map { root.resolve(it) }
+        .filter { Files.isDirectory(it) }
+        .flatMap { dir ->
+            Files.walk(dir).use { stream ->
+                stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".bru") }.toList()
+            }
+        }
+        .map { root.relativize(it).joinToString("/") }
+        .toSet()
+
+    private fun highestSeq(folder: Path): Int {
+        if (!Files.isDirectory(folder)) return 0
+        return Files.list(folder).use { files ->
+            files.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".bru") }.toList()
+        }.maxOfOrNull { SEQ_LINE.find(it.readText())?.groupValues?.get(1)?.toIntOrNull() ?: 0 } ?: 0
+    }
+
+    private fun requireNoSymlink(root: Path, relative: String) {
+        var path = root
+        check(!Files.isSymbolicLink(path)) { "Refusing to write through the symbolic link $path" }
+        relative.split('/').forEach { part ->
+            path = path.resolve(part)
+            check(!Files.isSymbolicLink(path)) { "Refusing to write through the symbolic link $path" }
+        }
+    }
+
+    // An interrupted write must not leave an environment, and its credentials, truncated.
+    private fun replace(file: Path, content: String) {
+        val temporary = Files.createTempFile(file.parent, ".bruno-", ".tmp")
+        try {
+            temporary.writeText(content)
+            // createTempFile is owner-only; keep the permissions the file had, or the usual ones.
+            if ("posix" in file.fileSystem.supportedFileAttributeViews()) {
+                val permissions = if (Files.exists(file)) Files.getPosixFilePermissions(file)
+                else PosixFilePermissions.fromString("rw-r--r--")
+                Files.setPosixFilePermissions(temporary, permissions)
+            }
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
+
+    private fun delete(root: Path, relative: String) {
+        val file = root.resolve(relative)
+        Files.deleteIfExists(file)
+        var folder = file.parent
+        while (folder != root.resolve("requests") && folder != root.resolve("environments") &&
+            Files.list(folder).use { !it.findAny().isPresent }
+        ) {
+            Files.delete(folder)
+            folder = folder.parent
+        }
     }
 
     private fun resolveCollectionName(projectRoot: Path, settings: BrunoGeneratorState): String {
@@ -122,16 +237,16 @@ class BrunoWriter {
         return """
             {
               "version": "1",
-              "name": "$collectionName",
+              "name": "${jsonEscape(collectionName)}",
               "type": "collection"
             }
         """.trimIndent() + "\n"
     }
 
-    private fun collectionFileContent(settings: BrunoGeneratorState): String {
+    private fun collectionFileContent(settings: BrunoGeneratorState, baseUrl: String): String {
         val vars = """
             vars:pre-request {
-              baseUrl: ${settings.resolvedDefaultBaseUrl()}
+              baseUrl: ${bruLine(baseUrl)}
             }
         """.trimIndent() + "\n"
         val auth = authBlock(settings.authMode)
@@ -177,26 +292,20 @@ class BrunoWriter {
         AuthMode.API_KEY -> listOf("apiKey")
     }
 
-    private fun writeEnvironments(
-        environmentsDir: Path,
-        environments: List<BrunoEnvironment>,
-        authMode: AuthMode
-    ) {
-        environmentsDir.createDirectories()
-        val credentialLines = credentialKeys(authMode).map { "  $it:" }
-        environments.forEach { environment ->
-            val lines = listOf("  baseUrl: ${environment.baseUrl}") + credentialLines
-            environmentsDir.resolve("${slug(environment.name)}.bru").writeText(
-                "vars {\n" + lines.joinToString("\n") + "\n}\n"
-            )
-        }
-    }
-
-    private fun requestContent(endpoint: Endpoint, seq: Int, settings: BrunoGeneratorState): String {
+    private fun requestContent(endpoint: Endpoint, seq: Int, settings: BrunoGeneratorState, baseUrl: String): String {
         val authMode = settings.authMode
         val verbLower = endpoint.httpMethod.lowercase()
-        val name = endpoint.summary?.let(::collapseWhitespace) ?: "${endpoint.httpMethod} ${endpoint.path}"
-        val urlPath = toBrunoUrlPath(endpoint.path)
+        val name = bruLine(endpoint.summary ?: "${endpoint.httpMethod} ${endpoint.path}")
+        // A base URL that already ends with the context path must not receive it twice.
+        val prefix = endpoint.basePath.takeUnless { baseUrl.trimEnd('/').endsWith(it) }.orEmpty()
+        val declared = endpoint.pathVariables.associateBy { it.name }
+        val urlPath = bruLine(prefix + toBrunoUrlPath(endpoint.path) { name ->
+            declared[name]?.let(::paramValue) ?: fakeValue(name, "String")
+        }).replace(" ", "%20")
+        // Every `:name` of the URL needs a value, declared in the code or not, and can't be optional.
+        val pathParams = PATH_PARAM.findAll(urlPath).map { it.groupValues[1] }.distinct().map { name ->
+            declared[name]?.copy(required = true) ?: RequestParameter(name, ParamKind.PATH, "String", required = true)
+        }.toList()
         val queryString = buildQueryString(endpoint.queryParams)
 
         val content = buildString {
@@ -217,10 +326,10 @@ class BrunoWriter {
             appendLine("  auth: ${if (authMode == AuthMode.NONE) "none" else "inherit"}")
             appendLine("}")
 
-            if (endpoint.pathVariables.isNotEmpty()) {
+            if (pathParams.isNotEmpty()) {
                 appendLine()
                 appendLine("params:path {")
-                endpoint.pathVariables.forEach { appendLine("  ${paramLine(it)}") }
+                pathParams.forEach { appendLine("  ${paramLine(it)}") }
                 appendLine("}")
             }
 
@@ -247,7 +356,7 @@ class BrunoWriter {
                 BodyKind.JSON -> {
                     appendLine()
                     appendLine("body:json {")
-                    appendLine(jsonObject(endpoint))
+                    appendLine(jsonBody(endpoint))
                     appendLine("}")
                 }
                 BodyKind.MULTIPART -> {
@@ -268,16 +377,16 @@ class BrunoWriter {
             }
 
             val docLines = buildList {
-                endpoint.description?.let { add(collapseWhitespace(it)) }
+                endpoint.description?.let { add(bruLine(it)) }
                 (endpoint.pathVariables + endpoint.queryParams + endpoint.headerParams + endpoint.cookieParams)
                     .forEach { param ->
-                        param.description?.let { add("param '${param.name}': ${collapseWhitespace(it)}") }
+                        param.description?.let { add(bruLine("param '${param.name}': $it")) }
                     }
                 endpoint.requestBodyFields.flattenWithPath().forEach { (path, field) ->
-                    field.description?.let { add("field '$path': ${collapseWhitespace(it)}") }
+                    field.description?.let { add(bruLine("field '$path': $it")) }
                 }
                 endpoint.requestBodyFields.flattenWithPath().forEach { (path, field) ->
-                    field.constraints.pattern?.let { add("field '$path' must match pattern: $it") }
+                    field.constraints.pattern?.let { add(bruLine("field '$path' must match pattern: $it")) }
                 }
             }
             if (docLines.isNotEmpty()) {
@@ -290,78 +399,92 @@ class BrunoWriter {
         return content + "\n"
     }
 
-    private fun collapseWhitespace(text: String): String =
-        text.replace(Regex("\\s*\\n\\s*"), " ").trim()
+    private fun paramValue(param: RequestParameter): String {
+        param.defaultValue?.let { return it }
+        param.example?.let { return it }
+        val value = fakeValue(param.name, param.type)
+        // `{{name}}` is a variable nobody defines; a word keeps the request runnable.
+        return if (value == "{{${param.name}}}") "{{\$randomLoremWord}}" else value
+    }
 
     private fun paramLine(param: RequestParameter): String {
-        val key = if (param.required) param.name else "~${param.name}"
-        val value = param.defaultValue ?: fakeValue(param.name, param.type)
-        return "$key: $value"
+        val key = if (param.required) bruKey(param.name) else "~${bruKey(param.name)}"
+        return "$key: ${bruLine(paramValue(param))}"
     }
 
     private fun cookieHeaderLine(cookies: List<RequestParameter>): String {
-        val pairs = cookies.joinToString("; ") { "${it.name}=${it.defaultValue ?: fakeValue(it.name, it.type)}" }
-        return "Cookie: $pairs"
+        val pairs = cookies.joinToString("; ") { "${it.name}=${paramValue(it).replace(";", "%3B")}" }
+        return "Cookie: ${bruLine(pairs)}"
     }
 
     private fun buildQueryString(queryParams: List<RequestParameter>): String {
         val enabled = queryParams.filter { it.required }
         if (enabled.isEmpty()) return ""
-        return "?" + enabled.joinToString("&") { "${it.name}=${it.defaultValue ?: fakeValue(it.name, it.type)}" }
+        return "?" + enabled.joinToString("&") { "${urlValue(it.name)}=${urlValue(paramValue(it))}" }
     }
 
-    internal fun toBrunoUrlPath(path: String): String =
-        path.replace(Regex("""\{(\w+)(:[^}]*)?}"""), ":$1")
-
-    private fun jsonObject(endpoint: Endpoint): String {
-        val fields = endpoint.requestBodyFields.filter { it.name.isNotBlank() }
-        if (fields.isEmpty()) {
-            val fallback = if (usesDynamicFakes(endpoint.httpMethod)) "{{\$randomUUID}}" else "{{usuarioId}}"
-            return "  {\n    \"id\": \"$fallback\"\n  }"
+    /**
+     * Spring pattern to Bruno URL. A whole segment `{id}` becomes the path param `:id`;
+     * Bruno only reads params that fill a segment, so `f-{id}.csv` gets the value inline.
+     */
+    internal fun toBrunoUrlPath(path: String, valueOf: (String) -> String = { it }): String =
+        path.replace(PATH_VARIABLE, "{$1}").split('/').joinToString("/") { segment ->
+            val whole = WHOLE_SEGMENT.matchEntire(segment)
+            when {
+                whole != null -> ":${whole.groupValues[1]}"
+                segment == "*" || segment == "**" -> "example"
+                else -> segment.replace(INLINE_VARIABLE) { valueOf(it.groupValues[1]) }
+            }
         }
-        return "  " + renderObject(fields, usesDynamicFakes(endpoint.httpMethod), level = 2)
+
+    private fun jsonBody(endpoint: Endpoint): String {
+        endpoint.rootBody?.let { return "  " + renderFieldValue(it, level = 2) }
+        val fields = endpoint.requestBodyFields.filter { it.name.isNotBlank() }
+        if (fields.isEmpty()) return "  {}"
+        return "  " + renderObject(fields, level = 2)
     }
 
     // level = indent depth (2-space units) of this object's own entries; its braces sit at level-1,
     // with the opening brace emitted without a leading indent since callers place it right after "key": .
-    private fun renderObject(fields: List<RequestBodyField>, dynamic: Boolean, level: Int): String {
+    private fun renderObject(fields: List<RequestBodyField>, level: Int): String {
         val closeIndent = "  ".repeat(level - 1)
         val entryIndent = "  ".repeat(level)
         val entries = fields.joinToString(",\n") { field ->
-            "$entryIndent\"${field.name}\": ${renderFieldValue(field, dynamic, level + 1)}"
+            "$entryIndent\"${jsonEscape(field.name)}\": ${renderFieldValue(field, level + 1)}"
         }
         return "{\n$entries\n$closeIndent}"
     }
 
-    private fun renderFieldValue(field: RequestBodyField, dynamic: Boolean, level: Int): String {
+    private fun renderFieldValue(field: RequestBodyField, level: Int): String {
         return when {
-            field.isCollection -> renderArrayValue(field, dynamic, level)
-            field.nestedFields.isNotEmpty() -> renderObject(field.nestedFields, dynamic, level)
-            else -> renderScalarValue(field, dynamic)
+            field.isCollection -> renderArrayValue(field, level)
+            field.nestedFields.isNotEmpty() -> renderObject(field.nestedFields, level)
+            simpleType(field.type) in MAP_TYPES -> "{}"
+            else -> renderScalarValue(field)
         }
     }
 
     // level = indent depth of the array's single representative element; the brackets sit at level-1.
-    private fun renderArrayValue(field: RequestBodyField, dynamic: Boolean, level: Int): String {
+    private fun renderArrayValue(field: RequestBodyField, level: Int): String {
         val closeIndent = "  ".repeat(level - 1)
         val elementIndent = "  ".repeat(level)
         val element = if (field.nestedFields.isNotEmpty()) {
-            renderObject(field.nestedFields, dynamic, level + 1)
+            renderObject(field.nestedFields, level + 1)
         } else {
-            renderScalarValue(field, dynamic)
+            val single = field.copy(type = field.elementType ?: field.type, isCollection = false)
+            renderFieldValue(single, level + 1)
         }
         return "[\n$elementIndent$element\n$closeIndent]"
     }
 
-    private fun renderScalarValue(field: RequestBodyField, dynamic: Boolean): String {
+    private fun renderScalarValue(field: RequestBodyField): String {
         // Precedence: an explicit @Schema(example) wins over constraint-derived and
         // name/type heuristic values.
-        val value = when {
-            field.example != null -> field.example
-            dynamic -> dynamicFakeForField(field)
-            else -> "{{${field.name}}}"
-        }
-        return if (quoteJsonValue(field)) "\"$value\"" else value
+        val value = field.example ?: dynamicFakeForField(field)
+        val type = simpleType(field.type)
+        val bare = !field.isEnum && (type in NUMERIC_TYPES || type == "boolean" || type == "bool") &&
+            (value.startsWith("{{") || JSON_LITERAL.matches(value))
+        return if (bare) value else "\"${jsonEscape(value)}\""
     }
 
     private fun List<RequestBodyField>.flattenWithPath(prefix: String = ""): List<Pair<String, RequestBodyField>> =
@@ -373,53 +496,37 @@ class BrunoWriter {
     private fun multipartFormBlock(endpoint: Endpoint): String {
         if (endpoint.multipartParts.isEmpty()) return "  file: @file()"
         return endpoint.multipartParts.joinToString("\n") { part ->
-            val key = if (part.required) part.name else "~${part.name}"
-            val value = if (part.isFile) "@file()" else fakeValue(part.name, part.type)
+            val key = if (part.required) bruKey(part.name) else "~${bruKey(part.name)}"
+            val value = if (part.isFile) "@file()" else bruLine(fakeValue(part.name, part.type))
             "  $key: $value"
         }
     }
 
-    private fun quoteJsonValue(field: RequestBodyField): Boolean {
-        if (field.isEnum) return true
-        val type = field.type.lowercase()
-        return !(isNumericTypeName(type) || type == "boolean" || type == "bool")
-    }
-
-    private fun usesDynamicFakes(httpMethod: String): Boolean {
-        return httpMethod.uppercase() in setOf("POST", "PUT", "PATCH")
-    }
+    /** `Optional<java.lang.Long>` -> `long`. */
+    private fun simpleType(type: String): String = type.removePrefix("Optional<").substringBefore('<')
+        .substringBefore('>').substringAfterLast('.').trim().lowercase()
 
     private fun dynamicFakeForField(field: RequestBodyField): String {
         if (field.isEnum && field.enumConstants.isNotEmpty()) {
             return field.enumConstants.first()
         }
         val constraints = field.constraints
-        val type = field.type.lowercase()
+        val type = simpleType(field.type)
         if (constraints.email) {
             return "{{\$randomEmail}}"
         }
-        if (isNumericTypeName(type) && (constraints.min != null || constraints.max != null)) {
+        if (type in NUMERIC_TYPES && (constraints.min != null || constraints.max != null)) {
             val literal = boundedNumericLiteral(constraints.min, constraints.max)
-            return if (isDoubleTypeName(type)) "$literal.0" else literal.toString()
+            return if (type in DECIMAL_TYPES) "$literal.0" else literal.toString()
         }
         return ExampleValues.valueFor(field.name, field.type, constraints)
     }
 
     private fun boundedNumericLiteral(min: Long?, max: Long?): Long = when {
-        min != null && max != null -> (min + max) / 2
+        min != null && max != null -> ((min.toBigInteger() + max.toBigInteger()) / 2.toBigInteger()).toLong()
         min != null -> min
         max != null -> max
         else -> 0L
-    }
-
-    private fun isNumericTypeName(type: String): Boolean = type.lowercase().let {
-        it.contains("int") || it.contains("long") || it.contains("double") ||
-            it.contains("float") || it.contains("bigdecimal") || it.contains("number") ||
-            it.contains("short") || it.contains("byte")
-    }
-
-    private fun isDoubleTypeName(type: String): Boolean = type.lowercase().let {
-        it.contains("bigdecimal") || it.contains("double") || it.contains("float")
     }
 
     internal fun fakeValue(name: String, type: String): String = ExampleValues.valueFor(name, type)
@@ -433,12 +540,25 @@ class BrunoWriter {
             .ifBlank { "request" }
     }
 
-    // Stable, selection-independent file name derived from the endpoint's method and
-    // path. method+path is unique per endpoint, so distinct endpoints never collide.
-    // Only the containing folder depends on the chosen strategy.
-    private fun requestFilePath(requestsDir: Path, endpoint: Endpoint, strategy: FolderStrategy): Path {
-        val fileName = "${slug("${endpoint.httpMethod} ${endpoint.path}")}.bru"
-        return requestFolder(requestsDir, endpoint, strategy).resolve(fileName)
+    private fun Endpoint.key(): String = "$httpMethod $path"
+
+    // The name comes from method+path. Different endpoints can still slug alike
+    // (/a-b and /a/b), so every later one in a fixed order gets a hash suffix. All
+    // scanned endpoints take part, so the choice does not depend on the selection.
+    private fun requestPaths(
+        endpoints: List<Endpoint>,
+        allEndpoints: List<Endpoint>,
+        strategy: FolderStrategy
+    ): Map<String, String> {
+        val taken = mutableSetOf<String>()
+        return (allEndpoints + endpoints).distinctBy { it.key() }.sortedWith(ENDPOINT_ORDER).associate { endpoint ->
+            val folder = requestFolder(Path.of("requests"), endpoint, strategy).joinToString("/")
+            val name = slug(endpoint.key())
+            var path = "$folder/$name.bru"
+            if (path in taken) path = "$folder/$name-${Integer.toHexString(endpoint.key().hashCode())}.bru"
+            taken.add(path)
+            endpoint.key() to path
+        }
     }
 
     private fun requestFolder(requestsDir: Path, endpoint: Endpoint, strategy: FolderStrategy): Path =
@@ -452,9 +572,9 @@ class BrunoWriter {
                 if (tagHasSlugCharacters) requestsDir.resolve(slug(tag)) else controllerFolder(requestsDir, endpoint)
             }
             FolderStrategy.BY_URL_PATH -> {
-                val segments = endpoint.path.trim('/').split('/')
-                    .map { slug(it) }
+                val segments = endpoint.path.split('/')
                     .filter { it.isNotBlank() }
+                    .map { slug(it) }
                 segments.fold(requestsDir) { dir, segment -> dir.resolve(segment) }
             }
         }
@@ -462,41 +582,20 @@ class BrunoWriter {
     private fun controllerFolder(requestsDir: Path, endpoint: Endpoint): Path =
         requestsDir.resolve(slug(endpoint.controllerName).ifBlank { "root" })
 
-    private fun pruneStaleRequestFiles(
-        requestsDir: Path,
-        endpoints: List<Endpoint>,
-        strategy: FolderStrategy
-    ) {
-        if (!Files.exists(requestsDir)) return
-
-        val expected = endpoints.map { endpoint ->
-            requestFilePath(requestsDir, endpoint, strategy).normalize().toString()
-        }.toSet()
-
-        Files.walk(requestsDir).use { stream ->
-            stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".bru") }
-                .forEach { file ->
-                    val normalized = file.normalize().toString()
-                    if (normalized !in expected) {
-                        Files.deleteIfExists(file)
-                    }
-                }
-        }
-    }
-
-    private fun pruneStaleEnvironmentFiles(environmentsDir: Path, environments: List<BrunoEnvironment>) {
-        if (!Files.exists(environmentsDir)) return
-
-        val expected = environments.map { "${slug(it.name)}.bru" }.toSet()
-
-        Files.walk(environmentsDir).use { stream ->
-            stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".bru") }
-                .forEach { file ->
-                    if (file.fileName.toString() !in expected) {
-                        Files.deleteIfExists(file)
-                    }
-                }
-        }
+    private companion object {
+        val ENDPOINT_ORDER = compareBy<Endpoint> { it.path }.thenBy { it.httpMethod }
+        val SEQ_LINE = Regex("(?m)^\\s*seq:\\s*(\\d+)")
+        val JSON_LITERAL = Regex("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?|true|false|null")
+        val DECIMAL_TYPES = setOf("double", "float", "bigdecimal")
+        val NUMERIC_TYPES = DECIMAL_TYPES +
+            setOf("int", "integer", "long", "short", "byte", "biginteger", "number", "atomicinteger", "atomiclong")
+        val MAP_TYPES = setOf("map", "hashmap", "linkedhashmap", "treemap")
+        const val DEFAULT_BASE_URL = "http://localhost:8080"
+        // `{id}`, `{*rest}` and `{id:regex}` (the regex may carry braces), never `{{variable}}`.
+        val PATH_VARIABLE = Regex("""(?<!\{)\{\*?([^{}/:*]+)(?::(?:[^{}]|\{[^{}]*})*)?}""")
+        val WHOLE_SEGMENT = Regex("""\{([^{}]+)}""")
+        val INLINE_VARIABLE = Regex("""(?<!\{)\{([^{}]+)}""")
+        val PATH_PARAM = Regex("""(?<=/):([^/?]+)""")
     }
 }
 

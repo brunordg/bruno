@@ -10,7 +10,9 @@ import com.intellij.openapi.ui.TextBrowseFolderListener
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.codeteam.ui.description
 import com.codeteam.ui.label
+import com.codeteam.writer.BrunoWriter
 import com.codeteam.writer.composeCollectionName
+import com.codeteam.writer.isSafeNamePart
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
@@ -23,6 +25,7 @@ import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.table.TableModelEditor
 import java.awt.Font
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import javax.swing.JComponent
 import javax.swing.event.DocumentEvent
@@ -67,9 +70,12 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
         collectionNamePrefixField = newCollectionNamePrefixField
         val newCollectionNameSuffixField = JBTextField()
         collectionNameSuffixField = newCollectionNameSuffixField
-        newCollectionNamePrefixField.emptyText.text = "prefix"
-        newCollectionNameField.emptyText.text = "project name"
-        newCollectionNameSuffixField.emptyText.text = "suffix"
+        newCollectionNamePrefixField.emptyText.text = MyMessageBundle.message("settings.collectionName.prefix")
+        newCollectionNamePrefixField.accessibleContext.accessibleName = newCollectionNamePrefixField.emptyText.text
+        newCollectionNameField.emptyText.text = MyMessageBundle.message("settings.collectionName.name")
+        newCollectionNameField.accessibleContext.accessibleName = newCollectionNameField.emptyText.text
+        newCollectionNameSuffixField.emptyText.text = MyMessageBundle.message("settings.collectionName.suffix")
+        newCollectionNameSuffixField.accessibleContext.accessibleName = newCollectionNameSuffixField.emptyText.text
         val previewListener = object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = refreshNamePreview()
         }
@@ -81,29 +87,29 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
         authModeCombo = newAuthModeCombo
 
         val panel = panel {
-            group("Environments") {
+            group(MyMessageBundle.message("settings.environments")) {
                 row {
                     cell(editor.createComponent()).align(Align.FILL)
                 }.resizableRow()
-                row("Default environment:") {
+                row(MyMessageBundle.message("settings.defaultEnvironment")) {
                     cell(newDefaultEnvironmentCombo).align(AlignX.FILL)
                 }
             }
-            group("Output") {
-                row("Directory:") {
+            group(MyMessageBundle.message("settings.output")) {
+                row(MyMessageBundle.message("settings.directory")) {
                     cell(newOutputDirectoryField).align(AlignX.FILL)
-                }.rowComment("Optional. Leave empty to generate the collection in the project root")
-                row("Collection name:") {
+                }.rowComment(MyMessageBundle.message("settings.directory.comment"))
+                row(MyMessageBundle.message("settings.collectionName")) {
                     cell(newCollectionNamePrefixField).columns(6)
                     cell(newCollectionNameField).resizableColumn().align(AlignX.FILL)
                     cell(newCollectionNameSuffixField).columns(6)
-                }.rowComment("Prefix, name and suffix. An empty name uses the project name")
-                row("Folder name:") {
+                }.rowComment(MyMessageBundle.message("settings.collectionName.comment"))
+                row(MyMessageBundle.message("settings.folderName")) {
                     cell(namePreviewLabel)
                 }
             }
-            group("Generation") {
-                buttonsGroup("Regeneration mode:") {
+            group(MyMessageBundle.message("settings.generation")) {
+                buttonsGroup(MyMessageBundle.message("settings.regenerationMode")) {
                     RegenerationMode.entries.forEach { mode ->
                         row {
                             val radio = radioButton(mode.label).comment(mode.description).component
@@ -111,7 +117,7 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
                         }
                     }
                 }
-                buttonsGroup("Default folder strategy:") {
+                buttonsGroup(MyMessageBundle.message("settings.folderStrategy")) {
                     FolderStrategy.entries.forEach { strategy ->
                         row {
                             val radio = radioButton(strategy.label).comment(strategy.description).component
@@ -119,9 +125,9 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
                         }
                     }
                 }
-                row("Authentication:") {
+                row(MyMessageBundle.message("settings.authentication")) {
                     cell(newAuthModeCombo)
-                }.rowComment("Collection-level auth inherited by every request. Fill token / username / password / apiKey per environment")
+                }.rowComment(MyMessageBundle.message("settings.authentication.comment"))
                 row {
                     generateAssertionsCheckBox =
                         checkBox(MyMessageBundle.message("settings.generateAssertions")).component
@@ -208,17 +214,26 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
         val editor = tableEditor ?: return
         val currentCollectionNameField = collectionNameField ?: return
         val values = editor.apply()
-            .filter { it.name.isNotBlank() && it.baseUrl.isNotBlank() }
-        if (values.isEmpty()) {
-            throw ConfigurationException("Add at least one environment with a name and base URL.")
-        }
-        val distinctNames = values.map { it.name }.toSet()
-        if (distinctNames.size != values.size) {
-            throw ConfigurationException("Environment names must be unique.")
-        }
+            .map { BrunoEnvironment(it.name.trim(), it.baseUrl.trim()) }
+            .filterNot { it.name.isEmpty() && it.baseUrl.isEmpty() }
+        fun refuse(key: String, vararg params: Any): Nothing =
+            throw ConfigurationException(MyMessageBundle.message(key, *params))
+        if (values.isEmpty()) refuse("error.environment.none")
+        if (values.any { it.name.isEmpty() || it.baseUrl.isEmpty() }) refuse("error.environment.incomplete")
+        values.firstOrNull { !BASE_URL.matches(it.baseUrl) }?.let { refuse("error.environment.url", it.baseUrl) }
+        // Names that slug alike would share one environment file.
+        val writer = BrunoWriter()
+        if (values.distinctBy { writer.slug(it.name) }.size != values.size) refuse("error.environment.duplicate")
         val defaultName = selectedDefaultEnvironment()
-        if (values.none { it.name == defaultName }) {
-            throw ConfigurationException("Default environment \"$defaultName\" does not match any configured environment name.")
+        if (values.none { it.name == defaultName }) refuse("error.environment.default", defaultName)
+        val nameParts = listOfNotNull(
+            collectionNamePrefixField?.text, currentCollectionNameField.text, collectionNameSuffixField?.text
+        )
+        if (!nameParts.all(::isSafeNamePart) || nameParts.any { ".." in it }) refuse("error.collectionName")
+        try {
+            Path.of((outputDirectoryField ?: return).text.trim())
+        } catch (e: InvalidPathException) {
+            refuse("error.outputDirectory")
         }
         settings.state.environments = values.map { it.copy() }.toMutableList()
         settings.state.defaultEnvironmentName = defaultName
@@ -245,5 +260,9 @@ class BrunoGeneratorConfigurable(private val project: Project) : Configurable {
         refreshEnvironmentChoices()
         defaultEnvironmentCombo?.selectedItem = settings.state.defaultEnvironmentName
         refreshNamePreview()
+    }
+
+    private companion object {
+        val BASE_URL = Regex("""https?://\S+|.*\{\{.+}}.*""")
     }
 }

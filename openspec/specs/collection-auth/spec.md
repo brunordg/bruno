@@ -52,14 +52,19 @@ When the authentication mode is not None, each generated request SHALL declare `
 
 ### Requirement: Credential variables are provisioned per environment
 
-When the authentication mode is not None, each generated environment file SHALL include the credential variable keys for the active mode (Bearer → `token`; Basic → `username`, `password`; API Key → `apiKey`) alongside the existing `baseUrl`, with empty values for the user to fill in. Secrets SHALL NOT be written as literal values by the generator.
+When the authentication mode is not None, each environment file SHALL declare the credential names of the active mode (Bearer → `token`; Basic → `username`, `password`; API Key → `apiKey`) under `vars:secret`, so Bruno keeps the values outside the file. A credential the user already filled in `vars` SHALL stay where it is.
 
-#### Scenario: Environment gains credential keys for the mode
+#### Scenario: Environment declares the secret
 
 - **WHEN** the mode is Bearer and environments `dev` and `prod` are configured
-- **THEN** each environment file contains a `token` variable (empty) in addition to `baseUrl`
+- **THEN** each new environment file declares `token` in `vars:secret` besides `baseUrl` in `vars`
 
-#### Scenario: None mode leaves environments unchanged
+#### Scenario: Empty credential from an older version
+
+- **WHEN** an existing environment has an empty `token:` in `vars`
+- **THEN** it is moved to `vars:secret`
+
+#### Scenario: None mode
 
 - **WHEN** the mode is None
-- **THEN** environment files contain only `baseUrl` (unchanged from current behavior)
+- **THEN** new environment files contain only `baseUrl` and the variables the URLs need

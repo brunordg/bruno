@@ -8,7 +8,9 @@ data class RequestParameter(
     val type: String,
     val required: Boolean,
     val defaultValue: String? = null,
-    val description: String? = null
+    val description: String? = null,
+    /** Sample value taken from the code (an enum constant or @Parameter(example)). */
+    val example: String? = null
 )
 
 data class ValidationConstraints(
@@ -33,7 +35,9 @@ data class RequestBodyField(
     val isCollection: Boolean = false,
     val nestedFields: List<RequestBodyField> = emptyList(),
     val example: String? = null,
-    val description: String? = null
+    val description: String? = null,
+    /** Element type of a collection; [type] is the declared one. */
+    val elementType: String? = null
 )
 
 enum class BodyKind { NONE, JSON, MULTIPART }
@@ -62,5 +66,13 @@ data class Endpoint(
     val queryParams: List<RequestParameter> = emptyList(),
     val headerParams: List<RequestParameter> = emptyList(),
     val cookieParams: List<RequestParameter> = emptyList(),
-    val successStatus: Int? = null
+    val successStatus: Int? = null,
+    /** Set when the whole body is not an object of fields: a list, a map or a single value. */
+    val rootBody: RequestBodyField? = null,
+    /** Context/servlet path: goes into the URL, not into file or folder names. */
+    val basePath: String = "",
+    /** Where the project says it listens locally, when not on the default port. */
+    val localBaseUrl: String? = null,
+    /** Placeholders with no value in the project, left as `{{variables}}` to fill in. */
+    val variables: List<String> = emptyList()
 )

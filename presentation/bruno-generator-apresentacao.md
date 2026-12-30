@@ -56,7 +56,7 @@ Regeneração automática sem controle é um risco real — ninguém confia numa
 **Bruno Generator**: um plugin IntelliJ que lê seus `@RestController` Spring
 e gera a coleção Bruno completa — pronta pra testar.
 
-Sem anotações extras. Sem JSON inventado. Sem perder o que você já customizou.
+Sem anotações extras. Sem JSON inventado. Sem perder credenciais nem arquivos seus.
 
 ---
 
@@ -92,8 +92,10 @@ Sem anotações extras. Sem JSON inventado. Sem perder o que você já customizo
 # Regenerar sem medo
 
 - Tela de **diff ao vivo** antes de qualquer gravação em disco
-- Prune inteligente: remove só o que não existe mais no código
-- Nada é apagado sem você ver antes
+- Remove só o que o próprio plugin gerou
+- Credenciais e arquivos criados à mão são preservados
+- O preview mostra o que será criado, alterado e removido
+- Autenticação, asserts, OpenAPI e quatro estratégias de pasta
 
 ---
 
@@ -115,7 +117,7 @@ Suíte de testes automatizados cobrindo:
 # Um plugin real, em evolução
 
 - Publicado na **JetBrains Marketplace**
-- De 1.0 a 1.2.0: mais de 15 commits de evolução real (features, correções, manutenção)
+- Da 1.0 à 1.8.0: evolução contínua (features, correções, manutenção)
 - Débito técnico tratado no caminho: APIs deprecated corrigidas, migração de Java, ícone ajustado às exigências do Marketplace
 
 ---
@@ -133,4 +135,4 @@ Suíte de testes automatizados cobrindo:
 # Bruno Generator
 ### Da API ao teste, em um clique
 
-[link de instalação / JetBrains Marketplace]
+Settings > Plugins > Marketplace > **Bruno**

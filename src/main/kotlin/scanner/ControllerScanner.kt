@@ -1,56 +1,135 @@
 package com.codeteam.scanner
 
 import com.codeteam.model.*
-import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.module.Module
+import com.intellij.openapi.module.ModuleUtilCore
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.psi.*
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.AnnotatedElementsSearch
 import com.intellij.psi.util.InheritanceUtil
+import com.intellij.psi.util.TypeConversionUtil
+import java.util.concurrent.Callable
 
 class ControllerScanner {
 
-    private val verbsWithBody = setOf("POST", "PUT", "PATCH")
-
     fun scan(project: Project): List<Endpoint> {
-        return ApplicationManager.getApplication().runReadAction<List<Endpoint>> {
+        // Waits for indexing: annotation search fails with IndexNotReadyException before it.
+        return ReadAction.nonBlocking(Callable {
             val projectScope = GlobalSearchScope.projectScope(project)
             val libraryScope = GlobalSearchScope.allScope(project)
             val restControllerClass = JavaPsiFacade.getInstance(project)
                 .findClass(REST_CONTROLLER_FQN, libraryScope)
-                ?: return@runReadAction emptyList()
+                ?: return@Callable emptyList<Endpoint>()
 
+            val configs = mutableMapOf<Module?, SpringConfig>()
             AnnotatedElementsSearch.searchPsiClasses(restControllerClass, projectScope)
                 .findAll()
-                .flatMap { extractEndpoints(it) }
+                .flatMap { psiClass ->
+                    ProgressManager.checkCanceled()
+                    val module = ModuleUtilCore.findModuleForPsiElement(psiClass)
+                    extractEndpoints(psiClass, configs.getOrPut(module) { SpringConfig.load(project, module) })
+                }
                 .distinctBy { "${it.httpMethod} ${it.path}" }
                 .sortedWith(compareBy<Endpoint> { it.path }.thenBy { it.httpMethod })
-        }
+        }).inSmartMode(project).executeSynchronously()
     }
 
-    private fun extractEndpoints(psiClass: PsiClass): List<Endpoint> {
-        val classPath = firstMappingPath(psiClass)
-        return psiClass.methods.mapNotNull { method ->
-            val mapping = methodMapping(method) ?: return@mapNotNull null
-            val fullPath = normalizePath(classPath, mapping.second)
-            val requestBodyParameter = method.requestBodyParameter()
-            val requestBodyFields = requestBodyParameter?.extractBodyFields().orEmpty()
-            val multipartParts = method.multipartParts()
-            val hasRequestBody = requestBodyParameter != null || multipartParts.isNotEmpty() || mapping.first in verbsWithBody
+    /**
+     * A handler as Spring sees it: the method of the controller plus the methods it
+     * overrides, whose annotations it inherits.
+     */
+    private class Handler(val controller: PsiClass, val method: PsiMethod, val chain: List<PsiMethod>) {
+        private val substitutor = method.containingClass?.takeIf { it != controller }
+            ?.let { TypeConversionUtil.getSuperClassSubstitutor(it, controller, PsiSubstitutor.EMPTY) }
+            ?: PsiSubstitutor.EMPTY
+
+        val params: List<Param> = method.parameterList.parameters.mapIndexed { index, parameter ->
+            Param(
+                parameter.name,
+                substitutor.substitute(parameter.type) ?: parameter.type,
+                chain.mapNotNull { it.parameterList.parameters.getOrNull(index) }
+            )
+        }
+
+        fun annotation(fqn: String): PsiAnnotation? = chain.firstNotNullOfOrNull { it.modifierList.findAnnotation(fqn) }
+    }
+
+    private class Param(val name: String, val type: PsiType, private val declarations: List<PsiParameter>) {
+        fun annotation(fqn: String): PsiAnnotation? =
+            declarations.firstNotNullOfOrNull { it.modifierList?.findAnnotation(fqn) }
+    }
+
+    private fun handlers(psiClass: PsiClass): List<Handler> {
+        val methods = psiClass.allMethods.filter {
+            !it.isConstructor && !it.hasModifierProperty(PsiModifier.STATIC) &&
+                it.containingClass?.qualifiedName != "java.lang.Object"
+        }
+        val chains = methods.associateWith { method ->
+            val chain = linkedSetOf(method)
+            val queue = ArrayDeque(listOf(method))
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().findSuperMethods().forEach { if (chain.add(it)) queue.add(it) }
+            }
+            chain.toList()
+        }
+        val overridden = chains.values.flatMapTo(mutableSetOf()) { it.drop(1) }
+        return methods.filterNot { it in overridden }.map { Handler(psiClass, it, chains.getValue(it)) }
+    }
+
+    /** The class and every type it inherits from, nearest first. */
+    private fun hierarchy(psiClass: PsiClass): List<PsiClass> {
+        val result = linkedSetOf(psiClass)
+        val queue = ArrayDeque(listOf(psiClass))
+        while (queue.isNotEmpty()) {
+            queue.removeFirst().supers.forEach { if (result.add(it)) queue.add(it) }
+        }
+        return result.toList()
+    }
+
+    private fun extractEndpoints(psiClass: PsiClass, config: SpringConfig): List<Endpoint> {
+        val types = hierarchy(psiClass)
+        fun classAnnotation(fqn: String) = types.firstNotNullOfOrNull { it.modifierList?.findAnnotation(fqn) }
+        val classMapping = classAnnotation(REQUEST_MAPPING_FQN)
+
+        return handlers(psiClass).mapNotNull { handler ->
+            val (verb, mapping) = handler.chain.firstNotNullOfOrNull { methodMapping(it) } ?: return@mapNotNull null
+            val unresolved = mutableSetOf<String>()
+            val methodPath = config.resolve(firstPathValue(mapping), unresolved)
+            val classPath = config.resolve(classMapping?.let { firstPathValue(it) }.orEmpty(), unresolved)
+            val normalized = normalizePath(classPath, methodPath)
+            // Spring 6 no longer matches "/users/" against "/users", so keep the slash.
+            val fullPath = if (methodPath.endsWith("/") && !normalized.endsWith("/")) "$normalized/" else normalized
+            val basePath = config.basePath(unresolved)
+
+            val bodyParam = handler.params.firstOrNull { it.annotation(REQUEST_BODY_FQN) != null }
+            val (bodyFields, rootBody) = bodyParam?.let { requestBody(it) } ?: (emptyList<RequestBodyField>() to null)
+            val multipartParts = handler.params.mapNotNull { toMultipartPart(it) }
+            val hasRequestBody = bodyParam != null || multipartParts.isNotEmpty()
             val bodyKind = when {
                 multipartParts.isNotEmpty() -> BodyKind.MULTIPART
                 hasRequestBody -> BodyKind.JSON
                 else -> BodyKind.NONE
             }
-            val parameters = method.parameterList.parameters
-            val operation = method.modifierList.findAnnotation(OPERATION_FQN)
+            fun params(fqn: String, kind: ParamKind) =
+                handler.params.mapNotNull { requestParameter(it, fqn, kind, config, unresolved) }
+
+            val pathVariables = params(PATH_VARIABLE_FQN, ParamKind.PATH)
+            // An explicit @RequestParam wins over the mapping condition and the paging param of the same name.
+            val queryParams = (params(REQUEST_PARAM_FQN, ParamKind.QUERY) + conditionParams(mapping) + pageableParams(handler))
+                .distinctBy { it.name }
+            val headerParams = params(REQUEST_HEADER_FQN, ParamKind.HEADER)
+            val cookieParams = params(COOKIE_VALUE_FQN, ParamKind.COOKIE)
+            val operation = handler.annotation(OPERATION_FQN)
             // Handler @Tag wins; a blank name counts as absent so the class tag applies.
-            val tag = method.modifierList.findAnnotation(TAG_FQN)?.attributeText("name")
-                ?: psiClass.modifierList?.findAnnotation(TAG_FQN)?.attributeText("name")
+            val tag = handler.annotation(TAG_FQN)?.attributeText("name")
+                ?: classAnnotation(TAG_FQN)?.attributeText("name")
             Endpoint(
-                httpMethod = mapping.first,
+                httpMethod = verb,
                 path = fullPath,
-                handlerName = method.name,
+                handlerName = handler.method.name,
                 hasRequestBody = hasRequestBody,
                 controllerName = psiClass.name.orEmpty(),
                 controllerQualifiedName = psiClass.qualifiedName.orEmpty(),
@@ -58,76 +137,93 @@ class ControllerScanner {
                 summary = operation?.attributeText("summary"),
                 description = operation?.attributeText("description"),
                 bodyKind = bodyKind,
-                requestBodyFields = requestBodyFields,
+                requestBodyFields = bodyFields,
                 multipartParts = multipartParts,
-                pathVariables = parameters.extractParams(PATH_VARIABLE_FQN, ParamKind.PATH),
-                // An explicit @RequestParam wins over the paging param of the same name.
-                queryParams = (parameters.extractParams(REQUEST_PARAM_FQN, ParamKind.QUERY) + method.pageableParams())
-                    .distinctBy { it.name },
-                headerParams = parameters.extractParams(REQUEST_HEADER_FQN, ParamKind.HEADER),
-                cookieParams = parameters.extractParams(COOKIE_VALUE_FQN, ParamKind.COOKIE),
-                successStatus = method.modifierList.findAnnotation(RESPONSE_STATUS_FQN)?.statusCode()
+                pathVariables = pathVariables,
+                queryParams = queryParams,
+                headerParams = headerParams,
+                cookieParams = cookieParams,
+                successStatus = handler.annotation(RESPONSE_STATUS_FQN)?.statusCode(),
+                rootBody = rootBody,
+                basePath = basePath,
+                localBaseUrl = config.localBaseUrl(),
+                variables = unresolved.toList()
             )
         }
     }
 
-    private fun PsiMethod.multipartParts(): List<MultipartPart> =
-        parameterList.parameters.mapNotNull { it.toMultipartPart() }
-
-    private fun PsiParameter.toMultipartPart(): MultipartPart? {
-        val requestPart = modifierList?.findAnnotation(REQUEST_PART_FQN)
-        val isFile = isMultipartFileType(type) || isMultipartFileType(collectionElementType(type))
+    private fun toMultipartPart(param: Param): MultipartPart? {
+        val requestPart = param.annotation(REQUEST_PART_FQN)
+        val isFile = isMultipartFile(param.type)
         if (requestPart == null && !isFile) return null
 
-        val declaredName = requestPart?.findDeclaredAttributeValue("value")?.text
-            ?.let { trimQuotes(it) }?.takeIf { it.isNotBlank() }
-            ?: requestPart?.findDeclaredAttributeValue("name")?.text
-                ?.let { trimQuotes(it) }?.takeIf { it.isNotBlank() }
-        val explicitRequired = requestPart?.findDeclaredAttributeValue("required")?.text?.toBooleanStrictOrNull()
-
+        val annotation = requestPart ?: param.annotation(REQUEST_PARAM_FQN)
+        val declaredName = annotation?.attributeText("value") ?: annotation?.attributeText("name")
         return MultipartPart(
-            name = declaredName ?: name.orEmpty(),
+            name = declaredName ?: param.name,
             isFile = isFile,
-            type = type.presentableText,
-            required = explicitRequired ?: true
+            type = param.type.presentableText,
+            required = annotation?.constant("required") as? Boolean ?: true
         )
     }
+
+    private fun isMultipartFile(type: PsiType): Boolean =
+        isMultipartFileType(type) || isMultipartFileType(collectionElementType(type))
 
     private fun isMultipartFileType(type: PsiType?): Boolean {
         val resolved = (type as? PsiClassType)?.resolve() ?: return false
         return resolved.qualifiedName == MULTIPART_FILE_FQN
     }
 
-    private fun Array<PsiParameter>.extractParams(annotationFqn: String, kind: ParamKind): List<RequestParameter> {
-        return mapNotNull { parameter ->
-            val annotation = parameter.modifierList?.findAnnotation(annotationFqn) ?: return@mapNotNull null
-            val declaredName = annotation.findDeclaredAttributeValue("value")?.text
-                ?: annotation.findDeclaredAttributeValue("name")?.text
-            val name = declaredName?.let { trimQuotes(it) }?.takeIf { it.isNotBlank() } ?: parameter.name
-            val defaultValueText = annotation.findDeclaredAttributeValue("defaultValue")?.text
-                ?.let { trimQuotes(it) }
-                ?.takeIf { it.isNotBlank() }
-            val explicitRequired = annotation.findDeclaredAttributeValue("required")?.text?.toBooleanStrictOrNull()
-            val required = explicitRequired ?: (defaultValueText == null)
-            RequestParameter(
-                name = name,
-                kind = kind,
-                type = parameter.type.presentableText,
-                required = required,
-                defaultValue = defaultValueText,
-                description = parameter.modifierList?.findAnnotation(PARAMETER_FQN)?.attributeText("description")
-            )
-        }
+    private fun requestParameter(
+        param: Param,
+        annotationFqn: String,
+        kind: ParamKind,
+        config: SpringConfig,
+        unresolved: MutableSet<String>
+    ): RequestParameter? {
+        val annotation = param.annotation(annotationFqn) ?: return null
+        val type = unwrapOptional(param.type)
+        val typeClass = (type as? PsiClassType)?.resolve()
+        // Files travel as multipart parts; a Map receives "all the others" and names none.
+        if (isMultipartFile(type) || InheritanceUtil.isInheritor(typeClass, "java.util.Map")) return null
+
+        fun resolved(attribute: String) =
+            annotation.attributeText(attribute)?.let { config.resolve(it, unresolved) }
+        val name = resolved("value") ?: resolved("name") ?: param.name
+        val defaultValue = resolved("defaultValue")?.takeIf { it != NO_DEFAULT }
+        val required = annotation.constant("required") as? Boolean ?: (defaultValue == null)
+        val elementClass = (collectionElementType(type) as? PsiClassType)?.resolve() ?: typeClass
+        val documented = param.annotation(PARAMETER_FQN)
+        return RequestParameter(
+            name = name,
+            kind = kind,
+            type = param.type.presentableText,
+            required = required,
+            defaultValue = defaultValue,
+            description = documented?.attributeText("description"),
+            example = documented?.attributeText("example") ?: enumConstants(elementClass).firstOrNull()
+        )
     }
 
+    // @GetMapping(params = "type=full") only matches requests that send type=full.
+    private fun conditionParams(mapping: PsiAnnotation): List<RequestParameter> = mapping.strings("params")
+        .filterNot { it.startsWith("!") || "!=" in it }
+        .map {
+            RequestParameter(
+                it.substringBefore('='), ParamKind.QUERY, "String",
+                required = true, defaultValue = it.substringAfter('=', "")
+            )
+        }
+
     // Spring Data binds Pageable from the query string without any @RequestParam.
-    private fun PsiMethod.pageableParams(): List<RequestParameter> {
-        val pageable = parameterList.parameters.firstOrNull {
+    private fun pageableParams(handler: Handler): List<RequestParameter> {
+        val pageable = handler.params.firstOrNull {
             (it.type as? PsiClassType)?.resolve()?.qualifiedName in PAGEABLE_FQNS
         } ?: return emptyList()
 
-        val declaredSize = pageable.modifierList?.findAnnotation(PAGEABLE_DEFAULT_FQN)
-            ?.attributeText("size")?.toIntOrNull()?.takeIf { it > 0 }
+        val declaredSize = (pageable.annotation(PAGEABLE_DEFAULT_FQN)?.constant("size") as? Number)
+            ?.toInt()?.takeIf { it > 0 }
         val size = declaredSize ?: DEFAULT_PAGE_SIZE
 
         return listOf(
@@ -138,20 +234,47 @@ class ControllerScanner {
         )
     }
 
-    private fun PsiMethod.requestBodyParameter(): PsiParameter? {
-        return parameterList.parameters.firstOrNull {
-            it.hasAnnotation(REQUEST_BODY_FQN)
-        }
+    private fun unwrapOptional(type: PsiType): PsiType {
+        val classType = type as? PsiClassType ?: return type
+        if (classType.resolve()?.qualifiedName != "java.util.Optional") return type
+        return classType.parameters.firstOrNull() ?: type
     }
 
-    private fun PsiParameter.extractBodyFields(): List<RequestBodyField> {
-        val psiClass = (type as? PsiClassType)?.resolve() ?: return emptyList()
-        return extractFields(psiClass, depth = 0, ancestry = emptySet())
+    private fun enumConstants(psiClass: PsiClass?): List<String> =
+        if (psiClass?.isEnum != true) emptyList()
+        else psiClass.fields.filterIsInstance<PsiEnumConstant>().map { it.name }
+
+    /** Fields of an object body, or the shape of a body that is a list, a map or a single value. */
+    private fun requestBody(param: Param): Pair<List<RequestBodyField>, RequestBodyField?> {
+        val type = unwrapOptional(param.type)
+        val elementType = collectionElementType(type)
+        val elementClass = ((elementType ?: type) as? PsiClassType)?.resolve()
+        val fields = if (elementClass != null && isRecursableType(elementClass)) {
+            extractFields(elementClass, depth = 0, ancestry = emptySet())
+        } else {
+            emptyList()
+        }
+        val isObject = elementType == null &&
+            (type !is PsiPrimitiveType && elementClass == null ||
+                elementClass != null && isRecursableType(elementClass) ||
+                elementClass?.qualifiedName == "java.lang.Object")
+        if (isObject) return fields to null
+
+        val constants = enumConstants(elementClass)
+        return emptyList<RequestBodyField>() to RequestBodyField(
+            name = param.name,
+            type = type.presentableText,
+            isEnum = constants.isNotEmpty(),
+            enumConstants = constants,
+            isCollection = elementType != null,
+            nestedFields = fields,
+            elementType = elementType?.presentableText
+        )
     }
 
     private fun extractFields(psiClass: PsiClass, depth: Int, ancestry: Set<String>): List<RequestBodyField> {
         return psiClass.allFields
-            .filterNot { it.hasModifierProperty("static") }
+            .filterNot { it.hasModifierProperty("static") || it.hasModifierProperty("transient") }
             .filterNot { it.isJacksonExcluded() }
             .mapNotNull { field -> field.toRequestBodyField(depth, ancestry) }
             .distinctBy { it.name }
@@ -186,7 +309,20 @@ class ControllerScanner {
         jacksonAccessors().firstNotNullOfOrNull { it.modifierList?.findAnnotation(fqn) }
 
     private fun PsiAnnotation.attributeText(name: String): String? =
-        findDeclaredAttributeValue(name)?.text?.let { trimQuotes(it) }?.takeIf { it.isNotBlank() }
+        strings(name).firstOrNull()
+
+    /** Value of a compile-time constant, so `Paths.ROOT + "/x"` reads as its result. */
+    private fun PsiElement.evaluate(): Any? =
+        JavaPsiFacade.getInstance(project).constantEvaluationHelper.computeConstantExpression(this)
+
+    private fun PsiAnnotation.constant(name: String): Any? = findDeclaredAttributeValue(name)?.evaluate()
+
+    /** A String or String[] attribute. */
+    private fun PsiAnnotation.strings(name: String): List<String> {
+        val value = findDeclaredAttributeValue(name) ?: return emptyList()
+        val values = (value as? PsiArrayInitializerMemberValue)?.initializers?.toList() ?: listOf(value)
+        return values.map { it.evaluate() as? String ?: trimQuotes(it.text) }.filter { it.isNotBlank() }
+    }
 
     // Spring is not on the plugin classpath and compiled enum constants expose no arguments, hence the name map.
     private fun PsiAnnotation.statusCode(): Int? {
@@ -195,11 +331,7 @@ class ControllerScanner {
     }
 
     private fun PsiField.resolvedJsonName(): String {
-        val declared = jacksonProperty()
-            ?.findDeclaredAttributeValue("value")?.text
-            ?.let { trimQuotes(it) }
-            ?.takeIf { it.isNotBlank() }
-        return declared ?: name.trim()
+        return jacksonProperty()?.attributeText("value") ?: name.trim()
     }
 
     private fun PsiField.isJacksonExcluded(): Boolean {
@@ -221,11 +353,7 @@ class ControllerScanner {
 
         val fieldClass = (effectiveType as? PsiClassType)?.resolve()
         val isEnum = fieldClass?.isEnum == true
-        val enumConstants = if (isEnum) {
-            fieldClass.fields.filterIsInstance<PsiEnumConstant>().map { it.name }
-        } else {
-            emptyList()
-        }
+        val enumConstants = enumConstants(fieldClass)
 
         val nestedFields = if (fieldClass != null && !isEnum && depth < MAX_NESTING_DEPTH &&
             isRecursableType(fieldClass) && fieldClass.qualifiedName !in ancestry
@@ -245,7 +373,8 @@ class ControllerScanner {
             isCollection = isCollection,
             nestedFields = nestedFields,
             example = schema?.attributeText("example"),
-            description = schema?.attributeText("description")
+            description = schema?.attributeText("description"),
+            elementType = elementType?.presentableText
         )
     }
 
@@ -254,7 +383,8 @@ class ControllerScanner {
         val classType = type as? PsiClassType ?: return null
         val psiClass = classType.resolve() ?: return null
         if (!InheritanceUtil.isInheritor(psiClass, "java.util.Collection")) return null
-        return classType.parameters.firstOrNull()
+        val element = classType.parameters.firstOrNull()
+        return if (element is PsiWildcardType) element.extendsBound else element
     }
 
     private fun isRecursableType(psiClass: PsiClass): Boolean {
@@ -268,13 +398,12 @@ class ControllerScanner {
             hasAnyAnnotation(NOT_BLANK_ANNOTATIONS) ||
             hasAnyAnnotation(NOT_EMPTY_ANNOTATIONS)
         val sizeAnnotation = findAnyAnnotation(SIZE_ANNOTATIONS)
-        val minSize = sizeAnnotation?.findDeclaredAttributeValue("min")?.text?.toIntOrNull()
-        val maxSize = sizeAnnotation?.findDeclaredAttributeValue("max")?.text?.toIntOrNull()
-        val min = findAnyAnnotation(MIN_ANNOTATIONS)?.findDeclaredAttributeValue("value")?.text?.toLongOrNull()
-        val max = findAnyAnnotation(MAX_ANNOTATIONS)?.findDeclaredAttributeValue("value")?.text?.toLongOrNull()
+        val minSize = (sizeAnnotation?.constant("min") as? Number)?.toInt()
+        val maxSize = (sizeAnnotation?.constant("max") as? Number)?.toInt()
+        val min = (findAnyAnnotation(MIN_ANNOTATIONS)?.constant("value") as? Number)?.toLong()
+        val max = (findAnyAnnotation(MAX_ANNOTATIONS)?.constant("value") as? Number)?.toLong()
         val email = hasAnyAnnotation(EMAIL_ANNOTATIONS)
-        val pattern = findAnyAnnotation(PATTERN_ANNOTATIONS)
-            ?.findDeclaredAttributeValue("regexp")?.text?.let { trimQuotes(it) }
+        val pattern = findAnyAnnotation(PATTERN_ANNOTATIONS)?.attributeText("regexp")
         return ValidationConstraints(
             required = required,
             minSize = minSize,
@@ -295,56 +424,20 @@ class ControllerScanner {
     private fun PsiModifierListOwner.findAnyAnnotation(fqns: List<String>): PsiAnnotation? =
         fqns.firstNotNullOfOrNull { modifierList?.findAnnotation(it) }
 
-    private fun methodMapping(method: PsiMethod): Pair<String, String>? {
-        val mappings = listOf(
-            "org.springframework.web.bind.annotation.GetMapping" to "GET",
-            "org.springframework.web.bind.annotation.PostMapping" to "POST",
-            "org.springframework.web.bind.annotation.PutMapping" to "PUT",
-            "org.springframework.web.bind.annotation.DeleteMapping" to "DELETE",
-            "org.springframework.web.bind.annotation.PatchMapping" to "PATCH"
-        )
-
-        for ((annotationFqn, verb) in mappings) {
+    private fun methodMapping(method: PsiMethod): Pair<String, PsiAnnotation>? {
+        for ((annotationFqn, verb) in VERB_MAPPINGS) {
             val annotation = method.modifierList.findAnnotation(annotationFqn) ?: continue
-            return verb to firstPathValue(annotation)
+            return verb to annotation
         }
 
-        val requestMapping =
-            method.modifierList.findAnnotation("org.springframework.web.bind.annotation.RequestMapping")
-                ?: return null
+        val requestMapping = method.modifierList.findAnnotation(REQUEST_MAPPING_FQN) ?: return null
         val methodAttr = requestMapping.findDeclaredAttributeValue("method")?.text.orEmpty()
-        val verb = when {
-            methodAttr.contains("GET") -> "GET"
-            methodAttr.contains("POST") -> "POST"
-            methodAttr.contains("PUT") -> "PUT"
-            methodAttr.contains("DELETE") -> "DELETE"
-            methodAttr.contains("PATCH") -> "PATCH"
-            else -> "GET"
-        }
-        return verb to firstPathValue(requestMapping)
+        val verb = VERB_MAPPINGS.values.firstOrNull { it in methodAttr } ?: "GET"
+        return verb to requestMapping
     }
 
-    private fun firstMappingPath(owner: PsiModifierListOwner): String {
-        val annotation = owner.modifierList
-            ?.findAnnotation("org.springframework.web.bind.annotation.RequestMapping")
-            ?: return ""
-        return firstPathValue(annotation)
-    }
-
-    private fun firstPathValue(annotation: PsiAnnotation): String {
-        val value = annotation.findDeclaredAttributeValue("value")?.text
-            ?: annotation.findDeclaredAttributeValue("path")?.text
-            ?: ""
-        return trimQuotes(stripArraySyntax(value))
-    }
-
-    internal fun stripArraySyntax(raw: String): String {
-        val trimmed = raw.trim()
-        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return trimmed
-        val inner = trimmed.removePrefix("{").removeSuffix("}").trim()
-        val first = inner.split(",").firstOrNull()?.trim().orEmpty()
-        return first
-    }
+    private fun firstPathValue(annotation: PsiAnnotation): String =
+        (annotation.strings("value").firstOrNull() ?: annotation.strings("path").firstOrNull()).orEmpty()
 
     internal fun trimQuotes(text: String): String = text.trim().trim('"')
 
@@ -356,6 +449,12 @@ class ControllerScanner {
     }
 
     companion object {
+        private const val REQUEST_MAPPING_FQN = "org.springframework.web.bind.annotation.RequestMapping"
+        private val VERB_MAPPINGS = listOf("GET", "POST", "PUT", "DELETE", "PATCH").associateBy {
+            "org.springframework.web.bind.annotation.${it.lowercase().replaceFirstChar(Char::uppercase)}Mapping"
+        }
+        // ValueConstants.DEFAULT_NONE, what Spring reads when no defaultValue is declared.
+        private const val NO_DEFAULT = "\n\t\t\n\t\t\n\uE000\uE001\uE002\n\t\t\t\t\n"
         private const val REST_CONTROLLER_FQN = "org.springframework.web.bind.annotation.RestController"
         private const val REQUEST_BODY_FQN = "org.springframework.web.bind.annotation.RequestBody"
         private const val PATH_VARIABLE_FQN = "org.springframework.web.bind.annotation.PathVariable"

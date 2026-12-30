@@ -1,12 +1,13 @@
 package com.codeteam.ui
 
+import com.codeteam.MyMessageBundle
 import com.codeteam.model.Endpoint
 import com.codeteam.settings.AuthMode
 import com.codeteam.settings.FolderStrategy
 import com.codeteam.settings.RegenerationMode
 import com.codeteam.writer.CollectionDiff
 
-internal const val NO_CONTROLLER_GROUP = "(no controller)"
+internal val NO_CONTROLLER_GROUP: String get() = MyMessageBundle.message("tree.noController")
 
 /**
  * Groups endpoints by their declaring controller. Controllers sharing a simple
@@ -38,13 +39,17 @@ internal fun matchesFilter(endpoint: Endpoint, query: String): Boolean {
         .any { it.contains(needle, ignoreCase = true) }
 }
 
-internal fun confirmLabel(selectedCount: Int): String =
-    if (selectedCount == 1) "Generate 1 request" else "Generate $selectedCount requests"
+internal fun confirmLabel(selectedCount: Int): String = MyMessageBundle.message("dialog.confirm", selectedCount)
 
-internal fun diffSummary(diff: CollectionDiff): String =
-    "+${diff.added.size}  -${diff.removed.size}  =${diff.unchanged.size}"
+/** `+2  ~1  -1`, the changed part only when something changes. */
+internal fun diffSummary(diff: CollectionDiff): String = listOfNotNull(
+    "+${diff.added.size}",
+    "~${diff.changed.size}".takeIf { diff.changed.isNotEmpty() },
+    "-${diff.removed.size}",
+    "=${diff.unchanged.size}"
+).joinToString("  ")
 
-enum class DiffChange { ADDED, REMOVED }
+enum class DiffChange { ADDED, CHANGED, REMOVED }
 
 /** A folder (change == null) or a changed file (leaf) in the diff preview tree. */
 internal data class DiffNode(
@@ -53,7 +58,7 @@ internal data class DiffNode(
     val children: MutableList<DiffNode> = mutableListOf()
 )
 
-/** Builds a folder tree of the added and removed files; unchanged files only count in the summary. */
+/** Builds a folder tree of the added, changed and removed files; unchanged files only count in the summary. */
 internal fun buildDiffTree(diff: CollectionDiff): DiffNode {
     val root = DiffNode("")
     fun insert(path: String, change: DiffChange) {
@@ -66,6 +71,7 @@ internal fun buildDiffTree(diff: CollectionDiff): DiffNode {
         node.children.add(DiffNode(parts.last(), change))
     }
     diff.added.sorted().forEach { insert(it, DiffChange.ADDED) }
+    diff.changed.sorted().forEach { insert(it, DiffChange.CHANGED) }
     diff.removed.sorted().forEach { insert(it, DiffChange.REMOVED) }
     fun sort(node: DiffNode) {
         node.children.sortWith(compareBy({ it.change != null }, { it.name }))
@@ -77,36 +83,36 @@ internal fun buildDiffTree(diff: CollectionDiff): DiffNode {
 
 internal val FolderStrategy.label: String
     get() = when (this) {
-        FolderStrategy.BY_URL_PATH -> "By URL path"
-        FolderStrategy.BY_CONTROLLER -> "By controller"
-        FolderStrategy.FLAT -> "Flat"
-        FolderStrategy.BY_TAG -> "By tag"
+        FolderStrategy.BY_URL_PATH -> MyMessageBundle.message("strategy.byUrlPath")
+        FolderStrategy.BY_CONTROLLER -> MyMessageBundle.message("strategy.byController")
+        FolderStrategy.FLAT -> MyMessageBundle.message("strategy.flat")
+        FolderStrategy.BY_TAG -> MyMessageBundle.message("strategy.byTag")
     }
 
 internal val RegenerationMode.label: String
     get() = when (this) {
-        RegenerationMode.OVERWRITE -> "Overwrite"
-        RegenerationMode.ADD_ONLY -> "Add-only"
+        RegenerationMode.OVERWRITE -> MyMessageBundle.message("mode.overwrite")
+        RegenerationMode.ADD_ONLY -> MyMessageBundle.message("mode.addOnly")
     }
 
 internal val AuthMode.label: String
     get() = when (this) {
-        AuthMode.NONE -> "None"
-        AuthMode.BEARER -> "Bearer token"
-        AuthMode.BASIC -> "Basic"
-        AuthMode.API_KEY -> "API key"
+        AuthMode.NONE -> MyMessageBundle.message("auth.none")
+        AuthMode.BEARER -> MyMessageBundle.message("auth.bearer")
+        AuthMode.BASIC -> MyMessageBundle.message("auth.basic")
+        AuthMode.API_KEY -> MyMessageBundle.message("auth.apiKey")
     }
 
 internal val FolderStrategy.description: String
     get() = when (this) {
-        FolderStrategy.BY_URL_PATH -> "Nested folders mirroring the endpoint path"
-        FolderStrategy.BY_CONTROLLER -> "One folder per controller class"
-        FolderStrategy.FLAT -> "All requests directly under requests/"
-        FolderStrategy.BY_TAG -> "One folder per OpenAPI @Tag (falls back to controller)"
+        FolderStrategy.BY_URL_PATH -> MyMessageBundle.message("strategy.byUrlPath.description")
+        FolderStrategy.BY_CONTROLLER -> MyMessageBundle.message("strategy.byController.description")
+        FolderStrategy.FLAT -> MyMessageBundle.message("strategy.flat.description")
+        FolderStrategy.BY_TAG -> MyMessageBundle.message("strategy.byTag.description")
     }
 
 internal val RegenerationMode.description: String
     get() = when (this) {
-        RegenerationMode.OVERWRITE -> "Rewrites selected requests and removes stale files"
-        RegenerationMode.ADD_ONLY -> "Only creates missing requests; manual edits are preserved"
+        RegenerationMode.OVERWRITE -> MyMessageBundle.message("mode.overwrite.description")
+        RegenerationMode.ADD_ONLY -> MyMessageBundle.message("mode.addOnly.description")
     }

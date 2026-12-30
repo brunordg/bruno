@@ -1,10 +1,11 @@
 package com.codeteam.settings
 
+import com.codeteam.MyMessageBundle
 import com.intellij.util.ui.CollectionItemEditor
 import com.intellij.util.ui.ColumnInfo
 import com.intellij.util.ui.table.TableModelEditor
 
-private object NameColumn : ColumnInfo<BrunoEnvironment, String>("Name") {
+private object NameColumn : ColumnInfo<BrunoEnvironment, String>(MyMessageBundle.message("environments.name")) {
     override fun valueOf(item: BrunoEnvironment): String = item.name
     override fun setValue(item: BrunoEnvironment, value: String) {
         item.name = value
@@ -12,7 +13,7 @@ private object NameColumn : ColumnInfo<BrunoEnvironment, String>("Name") {
     override fun isCellEditable(item: BrunoEnvironment): Boolean = true
 }
 
-private object BaseUrlColumn : ColumnInfo<BrunoEnvironment, String>("Base URL") {
+private object BaseUrlColumn : ColumnInfo<BrunoEnvironment, String>(MyMessageBundle.message("environments.baseUrl")) {
     override fun valueOf(item: BrunoEnvironment): String = item.baseUrl
     override fun setValue(item: BrunoEnvironment, value: String) {
         item.baseUrl = value
@@ -30,6 +31,6 @@ fun createEnvironmentsTableEditor(): TableModelEditor<BrunoEnvironment> {
     return TableModelEditor(
         arrayOf(NameColumn, BaseUrlColumn),
         BrunoEnvironmentItemEditor(),
-        "No environments configured"
+        MyMessageBundle.message("environments.empty")
     )
 }

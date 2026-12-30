@@ -14,6 +14,10 @@ script:pre-request {
   bru.setVar("randomFutureDate", date(day(rnd(1, 365))));
   bru.setVar("randomDateTime", date(day(rnd(-365, 365))) + "T" + time(new Date()));
   bru.setVar("randomTime", time(new Date()));
+  bru.setVar("randomPastDateTime", date(day(-rnd(1, 3650))) + "T" + time(new Date()));
+  bru.setVar("randomFutureDateTime", date(day(rnd(1, 365))) + "T" + time(new Date()));
+  bru.setVar("randomPastTimestamp", day(-rnd(1, 3650)).toISOString());
+  bru.setVar("randomFutureTimestamp", day(rnd(1, 365)).toISOString());
   // Start/end pairs share one day, so the start is never after the end
   const span = date(day(rnd(-365, 365)));
   bru.setVar("randomStartDate", span);

@@ -6,7 +6,7 @@ Define o retorno que o usuário recebe após gerar a collection e as ações dis
 ## Requirements
 
 ### Requirement: Success notification summarizes the result
-A notificação de sucesso SHALL informar a quantidade de requests geradas, o nome da pasta da collection e as contagens de arquivos adicionados e removidos.
+A notificação de sucesso SHALL informar a quantidade de requests geradas, o nome da pasta da collection e as contagens de arquivos adicionados, alterados (quando houver) e removidos.
 
 #### Scenario: Summary text
 - **WHEN** 8 requests são geradas em `shop-api/` com 3 arquivos adicionados e 1 removido

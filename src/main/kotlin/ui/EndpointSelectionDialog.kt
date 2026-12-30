@@ -1,12 +1,18 @@
 package com.codeteam.ui
 
+import com.codeteam.MyMessageBundle
 import com.codeteam.model.Endpoint
 import com.codeteam.settings.BrunoGeneratorState
 import com.codeteam.settings.FolderStrategy
 import com.codeteam.writer.BrunoWriter
 import com.codeteam.writer.CollectionDiff
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.CommonShortcuts
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.observable.properties.AtomicProperty
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.psi.JavaPsiFacade
@@ -70,9 +76,11 @@ class EndpointSelectionDialog(
     private val strategyProperty = AtomicProperty(settings.folderStrategy)
     private val selectedStrategy: FolderStrategy get() = strategyProperty.get()
     private var rebuilding = false
+    private var diffRequest = 0
+    private val allEndpoints = endpoints
 
     init {
-        title = "Generate Bruno Collection"
+        title = MyMessageBundle.message("dialog.title")
         tree.isRootVisible = false
         tree.addCheckboxTreeListener(object : CheckboxTreeListener {
             override fun nodeStateChanged(node: CheckedTreeNode) {
@@ -83,13 +91,16 @@ class EndpointSelectionDialog(
         })
         object : DoubleClickListener() {
             override fun onDoubleClick(event: MouseEvent): Boolean {
-                val endpoint = (tree.selectionPath?.lastPathComponent as? CheckedTreeNode)?.userObject as? Endpoint
-                    ?: return false
-                return navigateToHandler(endpoint)
+                return navigateToSelected()
             }
         }.installOn(tree)
+        DumbAwareAction.create { navigateToSelected() }
+            .registerCustomShortcutSet(CommonShortcuts.getEditSource(), tree, disposable)
 
-        searchField.textEditor.emptyText.text = "Filter by method, path, handler or controller"
+        searchField.textEditor.emptyText.text = MyMessageBundle.message("dialog.search")
+        searchField.textEditor.accessibleContext.accessibleName = MyMessageBundle.message("dialog.search.name")
+        tree.accessibleContext.accessibleName = MyMessageBundle.message("dialog.endpoints.name")
+        diffTree.accessibleContext.accessibleName = MyMessageBundle.message("dialog.preview.name")
         searchField.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = rebuildTree()
         })
@@ -108,10 +119,10 @@ class EndpointSelectionDialog(
     override fun createNorthPanel(): JComponent = panel {
         row {
             cell(searchField).resizableColumn().align(AlignX.FILL)
-            cell(ActionLink("Select all") { setAll(true) })
-            cell(ActionLink("Clear") { setAll(false) })
+            cell(ActionLink(MyMessageBundle.message("dialog.selectAll")) { setAll(true) })
+            cell(ActionLink(MyMessageBundle.message("dialog.clear")) { setAll(false) })
         }
-        row("Folder strategy:") {
+        row(MyMessageBundle.message("dialog.folderStrategy")) {
             segmentedButton(FolderStrategy.entries) { text = it.label }.bind(strategyProperty)
             strategyProperty.afterChange(disposable) { refresh() }
         }
@@ -133,10 +144,16 @@ class EndpointSelectionDialog(
     override fun createSouthAdditionalPanel(): JPanel {
         val mode = settings.regenerationMode.label
         return JPanel(BorderLayout()).apply {
-            add(JBLabel("Regeneration mode: $mode").apply {
+            add(JBLabel(MyMessageBundle.message("dialog.regenerationMode", mode)).apply {
                 foreground = JBColor.GRAY
-                toolTipText = "Change it in Settings > Tools > Bruno Generator"
+                toolTipText = MyMessageBundle.message("dialog.regenerationMode.tooltip")
             }, BorderLayout.WEST)
+            // Full path: the output directory may be configured outside the project.
+            val output = writer.collectionRoot(projectRoot, settings, outputRoot)
+            add(JBLabel(MyMessageBundle.message("dialog.output", output)).apply {
+                foreground = JBColor.GRAY
+                border = JBUI.Borders.emptyLeft(16)
+            }, BorderLayout.CENTER)
         }
     }
 
@@ -223,15 +240,52 @@ class EndpointSelectionDialog(
         val selected = selectedEndpoints()
         setOKButtonText(confirmLabel(selected.size))
         isOKActionEnabled = selected.isNotEmpty()
-        renderDiff(writer.computeDiff(projectRoot, selected, settings, outputRoot, selectedStrategy))
+
+        // The preview reads every file from disk, so it runs off the UI thread; only the latest counts.
+        val request = ++diffRequest
+        val strategy = selectedStrategy
+        val compute = {
+            runCatching {
+                writer.computeDiff(projectRoot, selected, settings, outputRoot, strategy, allEndpoints)
+            }
+        }
+        val application = ApplicationManager.getApplication()
+        if (application.isUnitTestMode) {
+            showDiff(compute())
+        } else {
+            application.executeOnPooledThread {
+                val result = compute()
+                application.invokeLater(
+                    { if (request == diffRequest && !isDisposed) showDiff(result) },
+                    ModalityState.any()
+                )
+            }
+        }
+    }
+
+    private fun showDiff(result: Result<CollectionDiff>) {
+        result.onSuccess(::renderDiff).onFailure { error ->
+            logger<EndpointSelectionDialog>().warn(error)
+            isOKActionEnabled = false
+            diffSummaryLabel.text = MyMessageBundle.message(
+                "dialog.diff.failed", error.message ?: MyMessageBundle.message("error.unknown")
+            )
+            diffRoot.removeAllChildren()
+            (diffTree.model as DefaultTreeModel).reload()
+        }
     }
 
     private fun renderDiff(diff: CollectionDiff) {
-        fun count(text: String, size: Int, color: JBColor) =
-            if (size == 0) text else "<b><font color='#${hex(color)}'>$text</font></b>"
-        diffSummaryLabel.text = "<html>" + count("+${diff.added.size} added", diff.added.size, ADDED_COLOR) +
-            "&nbsp;&nbsp;" + count("-${diff.removed.size} removed", diff.removed.size, REMOVED_COLOR) +
-            "&nbsp;&nbsp;=${diff.unchanged.size} unchanged</html>"
+        fun count(key: String, size: Int, color: JBColor): String {
+            val text = MyMessageBundle.message(key, size)
+            return if (size == 0) text else "<b><font color='#${hex(color)}'>$text</font></b>"
+        }
+        diffSummaryLabel.text = "<html>" + listOfNotNull(
+            count("dialog.diff.added", diff.added.size, ADDED_COLOR),
+            count("dialog.diff.changed", diff.changed.size, CHANGED_COLOR).takeIf { diff.changed.isNotEmpty() },
+            count("dialog.diff.removed", diff.removed.size, REMOVED_COLOR),
+            MyMessageBundle.message("dialog.diff.unchanged", diff.unchanged.size)
+        ).joinToString("&nbsp;&nbsp;") + "</html>"
         diffRoot.removeAllChildren()
         fun attach(parent: DefaultMutableTreeNode, node: DiffNode) {
             node.children.forEach { child ->
@@ -245,12 +299,17 @@ class EndpointSelectionDialog(
         TreeUtil.expandAll(diffTree)
     }
 
+    private fun navigateToSelected(): Boolean {
+        val endpoint = (tree.selectionPath?.lastPathComponent as? CheckedTreeNode)?.userObject as? Endpoint
+        return endpoint != null && navigateToHandler(endpoint)
+    }
+
     internal fun navigateToHandler(endpoint: Endpoint): Boolean {
         if (endpoint.controllerQualifiedName.isBlank()) return false
         val psiClass = JavaPsiFacade.getInstance(project)
             .findClass(endpoint.controllerQualifiedName, GlobalSearchScope.projectScope(project))
             ?: return false
-        val method = psiClass.findMethodsByName(endpoint.handlerName, false).firstOrNull() ?: return false
+        val method = psiClass.findMethodsByName(endpoint.handlerName, true).firstOrNull() ?: return false
         if (!method.canNavigate()) return false
         PsiNavigateUtil.navigate(method)
         return true
@@ -308,6 +367,10 @@ class EndpointSelectionDialog(
                     icon = AllIcons.General.Add
                     append(node.name, SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, ADDED_COLOR))
                 }
+                DiffChange.CHANGED -> {
+                    icon = AllIcons.Actions.Edit
+                    append(node.name, SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, CHANGED_COLOR))
+                }
                 DiffChange.REMOVED -> {
                     icon = AllIcons.General.Remove
                     append(node.name, SimpleTextAttributes(SimpleTextAttributes.STYLE_STRIKEOUT, REMOVED_COLOR))
@@ -320,6 +383,7 @@ class EndpointSelectionDialog(
         const val METHOD_COLUMN_WIDTH = 64
         val ADDED_COLOR = JBColor(0x2E7D32, 0x5FB865)
         val REMOVED_COLOR = JBColor(0xC62828, 0xE06C6C)
+        val CHANGED_COLOR = JBColor(0x1565C0, 0x4D9DE0)
 
         fun methodColor(method: String): JBColor = when (method.uppercase()) {
             "GET" -> ADDED_COLOR

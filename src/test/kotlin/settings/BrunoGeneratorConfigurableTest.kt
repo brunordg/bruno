@@ -12,6 +12,9 @@ class BrunoGeneratorConfigurableTest : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        // The light project is shared between tests, and so is its settings state.
+        BrunoGeneratorSettings.getInstance(project)
+            .loadState(com.codeteam.settings.BrunoGeneratorState())
         configurable = BrunoGeneratorConfigurable(project)
         configurable.createComponent()
     }
@@ -68,5 +71,50 @@ class BrunoGeneratorConfigurableTest : BasePlatformTestCase() {
         state.generateAssertions = false
         configurable.reset()
         assertFalse(configurable.isModified)
+    }
+
+    private fun applyFails(): String = try {
+        configurable.apply()
+        fail("apply should have been refused")
+        ""
+    } catch (e: com.intellij.openapi.options.ConfigurationException) {
+        e.localizedMessage
+    }
+
+    fun `test apply refuses incomplete, malformed and clashing environments`() {
+        val before = BrunoGeneratorSettings.getInstance(project).state.environments.toList()
+        listOf(
+            BrunoEnvironment("qa", "") to "name and a base URL",
+            BrunoEnvironment("", "http://x") to "name and a base URL",
+            BrunoEnvironment("qa", "localhost:8080") to "http",
+            BrunoEnvironment("DEV", "http://x") to "unique"
+        ).forEach { (environment, expected) ->
+            configurable.reset()
+            configurable.environmentsModel()!!.addRow(environment)
+
+            val message = applyFails()
+
+            assertTrue(message, message.contains(expected))
+        }
+        assertEquals(before, BrunoGeneratorSettings.getInstance(project).state.environments)
+    }
+
+    fun `test apply accepts a base url made of variables and trims names`() {
+        configurable.environmentsModel()!!.addRow(BrunoEnvironment(" qa ", " {{host}}/api "))
+
+        configurable.apply()
+
+        val qa = BrunoGeneratorSettings.getInstance(project).state.environments.last()
+        assertEquals(BrunoEnvironment("qa", "{{host}}/api"), qa)
+    }
+
+    fun `test apply refuses a collection name that leaves the output directory`() {
+        listOf(Triple("../", "api", ""), Triple("", "a/b", ""), Triple("", "api", "\\..")).forEach { (prefix, name, suffix) ->
+            configurable.setCollectionNameParts(prefix, name, suffix)
+
+            val message = applyFails()
+
+            assertTrue(message, message.contains("cannot contain"))
+        }
     }
 }

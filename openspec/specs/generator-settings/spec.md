@@ -6,7 +6,7 @@ Define a organização da página de configurações do Bruno Generator e as aju
 ## Requirements
 
 ### Requirement: Settings are organized in groups
-A página de Settings SHALL agrupar os campos em seções rotuladas: Environments (tabela e ambiente padrão), Output (diretório, nome, prefixo e sufixo) e Generation (regeneração, folder strategy e autenticação).
+A página de Settings SHALL agrupar os campos em seções rotuladas: Environments (tabela e ambiente padrão), Output (diretório, nome, prefixo e sufixo) e Generation (regeneração, folder strategy e autenticação). O grupo Generation inclui também a opção de asserts de status.
 
 #### Scenario: Grouped layout
 - **WHEN** o usuário abre Settings > Tools > Bruno Generator
@@ -38,4 +38,11 @@ O modo de regeneração e a folder strategy SHALL ser apresentados como radio bu
 
 #### Scenario: Regeneration options visible
 - **WHEN** a página é aberta
-- **THEN** "Overwrite" e "Add-only" aparecem lado a lado, com a opção persistida marcada
+- **THEN** "Overwrite" e "Add-only" aparecem um por linha, cada um com sua descrição, com a opção persistida marcada
+
+### Requirement: Settings recusam valores que gerariam uma coleção errada
+O Apply SHALL recusar, com mensagem: ambiente sem nome ou sem URL; URL que não comece com `http://` ou `https://` nem use `{{variável}}`; nomes de ambiente iguais ignorando caixa e pontuação; prefixo, nome ou sufixo com `/`, `\\` ou `..`; diretório de saída que não seja um caminho válido.
+
+#### Scenario: Linha incompleta
+- **WHEN** o usuário aplica uma linha só com o nome
+- **THEN** o Apply falha com mensagem e nada é salvo

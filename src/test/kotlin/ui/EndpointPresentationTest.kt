@@ -113,4 +113,12 @@ class EndpointPresentationTest {
         val root = buildDiffTree(CollectionDiff(emptyList(), emptyList(), listOf("a.bru")))
         assertTrue(root.children.isEmpty())
     }
+
+    @Test
+    fun `changed files appear in the summary and in the diff tree`() {
+        val diff = CollectionDiff(emptyList(), emptyList(), emptyList(), changed = listOf("collection.bru"))
+
+        assertEquals("+0  ~1  -0  =0", diffSummary(diff))
+        assertEquals(DiffChange.CHANGED, buildDiffTree(diff).children.single().change)
+    }
 }

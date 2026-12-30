@@ -28,14 +28,24 @@ The system SHALL derive each request's file name deterministically from the endp
 
 The system SHALL provide a configurable regeneration mode with two values, defaulting to Overwrite.
 
-In **Overwrite** mode, regeneration SHALL rewrite every request file for the selected endpoints and SHALL remove request files that no longer correspond to a selected endpoint (current behavior).
+In **Overwrite** mode, regeneration SHALL rewrite `bruno.json`, `collection.bru` and every request file for the selected endpoints, and SHALL remove the request and environment files that the generator created before and no longer expects. Files the generator did not create SHALL NOT be removed.
 
-In **Add-only** mode, regeneration SHALL create request files that do not yet exist, SHALL NOT overwrite a request file that already exists, and SHALL NOT remove any request file.
+In **Add-only** mode, regeneration SHALL create files that do not yet exist, SHALL NOT overwrite an existing `bruno.json`, `collection.bru` or request file, and SHALL NOT remove any file. Environment files are merged in both modes.
 
 #### Scenario: Overwrite mode rewrites and prunes
 
 - **WHEN** the mode is Overwrite and an endpoint is removed from the code or deselected
-- **THEN** its request file is deleted and existing request files are rewritten from the current code
+- **THEN** its request file, previously created by the generator, is deleted and existing request files are rewritten from the current code
+
+#### Scenario: Overwrite keeps hand-made files
+
+- **WHEN** the mode is Overwrite and the user added a `.bru` file by hand
+- **THEN** regeneration does not delete it
+
+#### Scenario: Collection without a generation record
+
+- **WHEN** the collection has no `.bruno-generator` record (created by an older version)
+- **THEN** nothing is removed, and the record is written for the next run
 
 #### Scenario: Add-only preserves an edited request
 
@@ -54,19 +64,20 @@ In **Add-only** mode, regeneration SHALL create request files that do not yet ex
 
 ### Requirement: Diff preview reflects the regeneration mode
 
-The pre-generation diff preview SHALL reflect the active regeneration mode: in Add-only mode it SHALL NOT list existing files as removed, consistent with the files that regeneration will actually write and keep.
+The pre-generation diff preview SHALL reflect the active regeneration mode: it SHALL list every file that will be created, changed or removed, and in Add-only mode it SHALL NOT list existing files as removed.
 
 #### Scenario: Add-only diff shows no removals
 
 - **WHEN** the mode is Add-only and the diff preview is shown
-- **THEN** the "removed" section is empty and existing files appear as unchanged
+- **THEN** the "removed" section is empty and files that will not be rewritten appear as unchanged
 
 ### Requirement: Folder organization strategy
 
-The system SHALL support three folder organization strategies that determine the directory a request file is placed in under `requests/`, while the file name itself remains `<method>-<path>` derived (unchanged across strategies):
+The system SHALL support four folder organization strategies that determine the directory a request file is placed in under `requests/`, while the file name itself remains `<method>-<path>` derived (unchanged across strategies):
 
 - **By URL path**: the request is placed in a nested folder mirroring the endpoint's path segments; path-variable segments contribute a folder named after the variable with its braces removed (e.g. `{id}` becomes `id`).
 - **By controller**: the request is placed in a single folder named after the controller class that declares the endpoint.
+- **By tag**: the request is placed in a folder named after its OpenAPI `@Tag`, falling back to the controller folder.
 - **Flat**: the request is placed directly under `requests/` with no subfolder.
 
 #### Scenario: By URL path groups a resource together
@@ -91,7 +102,7 @@ The system SHALL support three folder organization strategies that determine the
 
 ### Requirement: Folder strategy has a configurable default
 
-The system SHALL expose the folder organization strategy as a setting with the three values By URL path, By controller, and Flat, defaulting to By URL path.
+The system SHALL expose the folder organization strategy as a setting with the values By URL path, By controller, By tag, and Flat, defaulting to By URL path.
 
 #### Scenario: Default strategy
 
@@ -116,3 +127,30 @@ The generation dialog SHALL present a folder strategy selector, initialized from
 
 - **WHEN** the user selects By controller in the dialog and generates
 - **THEN** the written request files are organized into per-controller folders
+
+### Requirement: Environment files keep what the user typed
+
+Regeneration SHALL NOT discard values of an existing environment file. It SHALL update `baseUrl`, add the variables that are missing and keep everything else.
+
+#### Scenario: Filled credential survives
+
+- **WHEN** an environment holds a filled `token` and the collection is regenerated, in either mode
+- **THEN** the `token` value is unchanged
+
+### Requirement: Names that collide are told apart
+
+When two endpoints would be written to the same path, all but the first in a fixed order SHALL receive a suffix derived from method and path. The choice SHALL NOT depend on the selection.
+
+#### Scenario: Braces and literal segment
+
+- **WHEN** `GET /users/{id}` and `GET /users/id` share a folder
+- **THEN** two files are written, one with a suffix
+
+### Requirement: Writing stays inside the collection
+
+The generator SHALL refuse a collection name containing `/` or `\\` or equal to `.` or `..`, SHALL refuse to write through a symbolic link inside the collection, and SHALL ignore entries of the generation record that are not `.bru` files under `requests/` or `environments/`. Text read from source code SHALL NOT be able to open a new `.bru` block or break `bruno.json`.
+
+#### Scenario: Unsafe name
+
+- **WHEN** the collection name is `../x`
+- **THEN** the generation is refused and nothing is written
