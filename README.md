@@ -26,7 +26,7 @@ The plugin scans Spring MVC endpoints, detects HTTP methods, paths, and request 
 
 ## How to use
 
-1. Open your Spring Boot project in IntelliJ IDEA.
+1. Open your Spring Boot project in IntelliJ IDEA. If the project lives in a subfolder (such as `mscadastro/app`) and was not imported, the plugin offers to import it.
 2. (Optional) Go to **Settings > Tools > Bruno Generator**. The page is grouped into **Environments** (table plus a default-environment picker that follows your table edits), **Output** (directory with a folder browser, collection name with prefix/suffix and a live preview of the final folder name) and **Generation** (regeneration mode and default folder strategy as radio buttons, authentication and status assertions). Leave the output directory empty to generate the collection in the project root.
 3. Run **Tools > Generate Bruno Collection**. In the dialog:
    - Endpoints are grouped by controller, with a selected/total counter per group, the HTTP method highlighted by color and the handler name in gray.
@@ -119,7 +119,7 @@ O plugin analisa endpoints Spring MVC, identifica métodos HTTP, rotas e parâme
 
 ## Como usar
 
-1. Abra o seu projeto Spring Boot no IntelliJ IDEA.
+1. Abra o seu projeto Spring Boot no IntelliJ IDEA. Se o projeto está numa subpasta (como `mscadastro/app`) e não foi importado, o plugin oferece a importação.
 2. (Opcional) Vá em **Settings > Tools > Bruno Generator**. A página é organizada em **Environments** (tabela e seletor do ambiente padrão, que acompanha as edições da tabela), **Output** (diretório com seletor de pasta, nome da collection com prefixo/sufixo e prévia ao vivo do nome final da pasta) e **Generation** (modo de regeneração e folder strategy padrão em radio buttons, autenticação e asserts de status). Deixe o diretório de saída vazio para gerar a collection na raiz do projeto.
 3. Execute **Tools > Generate Bruno Collection**. No diálogo:
    - Os endpoints aparecem agrupados por controller, com contador de selecionados/total por grupo, o método HTTP destacado por cor e o nome do handler em cinza.

@@ -2,6 +2,9 @@ package com.codeteam
 
 import com.codeteam.model.Endpoint
 import com.codeteam.scanner.ControllerScanner
+import com.codeteam.scanner.ProjectImporter
+import com.codeteam.scanner.UnimportedProject
+import com.codeteam.scanner.findUnimportedProjects
 import com.codeteam.settings.BrunoGeneratorConfigurable
 import com.codeteam.settings.BrunoGeneratorSettings
 import com.codeteam.settings.BrunoGeneratorState
@@ -9,6 +12,7 @@ import com.codeteam.ui.EndpointSelectionDialog
 import com.codeteam.writer.BrunoWriter
 import com.codeteam.writer.CollectionDiff
 import com.intellij.ide.actions.RevealFileAction
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
@@ -46,14 +50,24 @@ class GenerateBrunoCollectionAction : AnAction(), DumbAware {
         object : Task.Backgroundable(project, MyMessageBundle.message("task.scan"), true) {
             private lateinit var endpoints: List<Endpoint>
             private lateinit var settings: BrunoGeneratorState
+            private var unimported: List<UnimportedProject> = emptyList()
 
             override fun run(indicator: ProgressIndicator) {
                 indicator.isIndeterminate = true
                 settings = BrunoGeneratorSettings.getInstance(project).state
                 endpoints = scanner.scan(project)
+                // Importing runs build scripts, so it is only offered on a trusted project.
+                if (endpoints.isEmpty() && TrustedProjects.isProjectTrusted(project)) {
+                    val root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(Path.of(basePath))
+                    unimported = root?.let { findUnimportedProjects(project, it) }.orEmpty()
+                }
             }
 
             override fun onSuccess() {
+                if (unimported.isNotEmpty()) {
+                    importNotification(project, basePath, unimported).notify(project)
+                    return
+                }
                 try {
                     continueAfterScan(project, basePath, endpoints, settings)
                 } catch (e: ProcessCanceledException) {
@@ -133,6 +147,23 @@ class GenerateBrunoCollectionAction : AnAction(), DumbAware {
             })
             .addAction(NotificationAction.createSimple(MyMessageBundle.message("notification.settings")) {
                 ShowSettingsUtil.getInstance().showSettingsDialog(project, BrunoGeneratorConfigurable::class.java)
+            })
+    }
+
+    /** The scan came up empty and there is a build file the IDE never imported: offer to import it. */
+    private fun importNotification(project: Project, basePath: String, unimported: List<UnimportedProject>): Notification {
+        val folders = unimported.joinToString(", ") {
+            it.directory.path.removePrefix(basePath).trim('/').ifEmpty { "." } + "/"
+        }
+        return NotificationGroupManager.getInstance()
+            .getNotificationGroup("Bruno Generator")
+            .createNotification(
+                MyMessageBundle.message("notification.title.noEndpoints"),
+                MyMessageBundle.message("notification.unimported", folders),
+                NotificationType.WARNING
+            )
+            .addAction(NotificationAction.createSimpleExpiring(MyMessageBundle.message("notification.import")) {
+                ProjectImporter.getInstance(project).import(unimported) { fail(project, "notification.title.importFailed", it) }
             })
     }
 

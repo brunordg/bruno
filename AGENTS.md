@@ -94,6 +94,7 @@ O zip fica em `build/distributions/` e a tarefa `copyPluginToRoot` também o cop
 - **Gradle sempre com `--no-daemon` e via `bash ./gradlew`**, como nos comandos acima. O motivo do `--no-daemon` não está registrado em lugar nenhum do repositório; cada execução paga a inicialização do Gradle.
 - **`buildPlugin` usa `copyPluginToRoot` escrito à mão**, e não uma tarefa `Copy` para a raiz: uma `Copy` declararia o projeto inteiro como saída e conflitaria com `test` e `verifyPlugin`.
 - **Regenerar em modo Overwrite muda valores de exemplo** já gerados (os valores são aleatórios/dinâmicos); no modo Add-only as edições manuais são preservadas. Arquivos de ambiente são sempre mesclados, nunca regravados.
+- **Projeto em subpasta** (ex.: `mscadastro/app`): sem importar como Maven/Gradle não há Spring no classpath e o scan volta vazio. A ação oferece a importação (`UnimportedProjects.kt`).
 - **Mudar a estratégia de pastas** reorganiza as pastas na primeira regeneração (o nome do arquivo é estável, a pasta não).
 - **`NoSuchMethodError` nos testes depois de mudar um `data class`** é compilação incremental desatualizada: rode `clean test --no-build-cache`.
 - **`cp` e `rm` podem estar com alias interativo** no shell; em comandos não interativos use `\cp -f` e `\rm -f`, senão eles travam esperando resposta.
