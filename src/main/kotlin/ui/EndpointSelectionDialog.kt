@@ -250,7 +250,7 @@ class EndpointSelectionDialog(
         val psiClass = JavaPsiFacade.getInstance(project)
             .findClass(endpoint.controllerQualifiedName, GlobalSearchScope.projectScope(project))
             ?: return false
-        val method = psiClass.findMethodsByName(endpoint.handlerName, false).firstOrNull() ?: return false
+        val method = psiClass.findMethodsByName(endpoint.handlerName, true).firstOrNull() ?: return false
         if (!method.canNavigate()) return false
         PsiNavigateUtil.navigate(method)
         return true

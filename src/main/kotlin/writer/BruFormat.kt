@@ -44,9 +44,14 @@ private val SECRET_BLOCK = Regex("(?m)^vars:secret \\[([^\\]]*)\\]")
 /**
  * Content of an environment file. An existing file keeps everything the user put there:
  * only `baseUrl` is refreshed and missing credentials are declared as secrets, whose
- * values Bruno stores outside the file.
+ * values Bruno stores outside the file. [variables] the URLs need are added empty.
  */
-internal fun environmentContent(existing: String?, baseUrl: String, credentials: List<String>): String {
+internal fun environmentContent(
+    existing: String?,
+    baseUrl: String,
+    credentials: List<String>,
+    variables: List<String> = emptyList()
+): String {
     val baseUrlLine = "  baseUrl: ${bruLine(baseUrl)}"
     var text = existing?.replace("\r\n", "\n") ?: "vars {\n$baseUrlLine\n}\n"
     val block = VARS_BLOCK.find(text)
@@ -60,6 +65,8 @@ internal fun environmentContent(existing: String?, baseUrl: String, credentials:
     }
     val baseIndex = lines.indexOfFirst { it.trimStart().startsWith("baseUrl:") }
     if (baseIndex >= 0) lines[baseIndex] = baseUrlLine else lines.add(0, baseUrlLine)
+    val present = lines.map { it.substringBefore(':').trim().removePrefix("~") }.toSet()
+    lines.addAll(variables.filterNot { it in present }.map { "  $it: " })
     text = text.replaceRange(vars.range, "vars {\n" + lines.joinToString("") { "$it\n" } + "}")
 
     val secretBlock = SECRET_BLOCK.find(text)

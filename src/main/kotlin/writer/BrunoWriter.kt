@@ -2,6 +2,7 @@ package com.codeteam.writer
 
 import com.codeteam.model.BodyKind
 import com.codeteam.model.Endpoint
+import com.codeteam.model.ParamKind
 import com.codeteam.model.RequestBodyField
 import com.codeteam.model.RequestParameter
 import com.codeteam.settings.AuthMode
@@ -102,14 +103,22 @@ class BrunoWriter {
             if (addOnly && Files.exists(root.resolve(path))) untouched.add(path) else writes[path] = content()
         }
         put("bruno.json") { brunoJson(collectionName) }
-        put("collection.bru") { collectionFileContent(settings) }
+        val detected = endpoints.mapNotNull { it.localBaseUrl }.distinct().singleOrNull()
+        // Only the plugin's own default is replaced by what the project says.
+        fun baseUrlOf(configured: String) =
+            if (configured == DEFAULT_BASE_URL && detected != null) detected else configured
+        val defaultBaseUrl = baseUrlOf(settings.resolvedDefaultBaseUrl())
+        put("collection.bru") { collectionFileContent(settings, defaultBaseUrl) }
 
         // Environments are merged in both modes: they hold the values the user typed.
         val environments = settings.environments.associateBy { "environments/${slug(it.name)}.bru" }
         environments.forEach { (path, environment) ->
             val file = root.resolve(path)
             val existing = if (Files.exists(file)) file.readText() else null
-            writes[path] = environmentContent(existing, environment.baseUrl, credentialKeys(settings.authMode))
+            writes[path] = environmentContent(
+                existing, baseUrlOf(environment.baseUrl), credentialKeys(settings.authMode),
+                endpoints.flatMap { it.variables }.distinct()
+            )
         }
 
         val paths = requestPaths(endpoints, allEndpoints, folderStrategy)
@@ -124,7 +133,7 @@ class BrunoWriter {
                 } else {
                     index + 1
                 }
-                requestContent(endpoint, seq, settings)
+                requestContent(endpoint, seq, settings, defaultBaseUrl)
             }
         }
 
@@ -212,10 +221,10 @@ class BrunoWriter {
         """.trimIndent() + "\n"
     }
 
-    private fun collectionFileContent(settings: BrunoGeneratorState): String {
+    private fun collectionFileContent(settings: BrunoGeneratorState, baseUrl: String): String {
         val vars = """
             vars:pre-request {
-              baseUrl: ${bruLine(settings.resolvedDefaultBaseUrl())}
+              baseUrl: ${bruLine(baseUrl)}
             }
         """.trimIndent() + "\n"
         val auth = authBlock(settings.authMode)
@@ -261,11 +270,20 @@ class BrunoWriter {
         AuthMode.API_KEY -> listOf("apiKey")
     }
 
-    private fun requestContent(endpoint: Endpoint, seq: Int, settings: BrunoGeneratorState): String {
+    private fun requestContent(endpoint: Endpoint, seq: Int, settings: BrunoGeneratorState, baseUrl: String): String {
         val authMode = settings.authMode
         val verbLower = endpoint.httpMethod.lowercase()
         val name = bruLine(endpoint.summary ?: "${endpoint.httpMethod} ${endpoint.path}")
-        val urlPath = bruLine(toBrunoUrlPath(endpoint.path)).replace(" ", "%20")
+        // A base URL that already ends with the context path must not receive it twice.
+        val prefix = endpoint.basePath.takeUnless { baseUrl.trimEnd('/').endsWith(it) }.orEmpty()
+        val declared = endpoint.pathVariables.associateBy { it.name }
+        val urlPath = bruLine(prefix + toBrunoUrlPath(endpoint.path) { name ->
+            declared[name]?.let(::paramValue) ?: fakeValue(name, "String")
+        }).replace(" ", "%20")
+        // Every `:name` of the URL needs a value, declared in the code or not, and can't be optional.
+        val pathParams = PATH_PARAM.findAll(urlPath).map { it.groupValues[1] }.distinct().map { name ->
+            declared[name]?.copy(required = true) ?: RequestParameter(name, ParamKind.PATH, "String", required = true)
+        }.toList()
         val queryString = buildQueryString(endpoint.queryParams)
 
         val content = buildString {
@@ -286,10 +304,10 @@ class BrunoWriter {
             appendLine("  auth: ${if (authMode == AuthMode.NONE) "none" else "inherit"}")
             appendLine("}")
 
-            if (endpoint.pathVariables.isNotEmpty()) {
+            if (pathParams.isNotEmpty()) {
                 appendLine()
                 appendLine("params:path {")
-                endpoint.pathVariables.forEach { appendLine("  ${paramLine(it)}") }
+                pathParams.forEach { appendLine("  ${paramLine(it)}") }
                 appendLine("}")
             }
 
@@ -359,8 +377,13 @@ class BrunoWriter {
         return content + "\n"
     }
 
-    private fun paramValue(param: RequestParameter): String =
-        param.defaultValue ?: fakeValue(param.name, param.type)
+    private fun paramValue(param: RequestParameter): String {
+        param.defaultValue?.let { return it }
+        param.example?.let { return it }
+        val value = fakeValue(param.name, param.type)
+        // `{{name}}` is a variable nobody defines; a word keeps the request runnable.
+        return if (value == "{{${param.name}}}") "{{\$randomLoremWord}}" else value
+    }
 
     private fun paramLine(param: RequestParameter): String {
         val key = if (param.required) bruKey(param.name) else "~${bruKey(param.name)}"
@@ -378,9 +401,19 @@ class BrunoWriter {
         return "?" + enabled.joinToString("&") { "${urlValue(it.name)}=${urlValue(paramValue(it))}" }
     }
 
-    // A path variable may carry a regex, itself with braces: {id:\\d{4}}.
-    internal fun toBrunoUrlPath(path: String): String =
-        path.replace(Regex("""\{(\w+)(?::(?:[^{}]|\{[^{}]*})*)?}"""), ":$1")
+    /**
+     * Spring pattern to Bruno URL. A whole segment `{id}` becomes the path param `:id`;
+     * Bruno only reads params that fill a segment, so `f-{id}.csv` gets the value inline.
+     */
+    internal fun toBrunoUrlPath(path: String, valueOf: (String) -> String = { it }): String =
+        path.replace(PATH_VARIABLE, "{$1}").split('/').joinToString("/") { segment ->
+            val whole = WHOLE_SEGMENT.matchEntire(segment)
+            when {
+                whole != null -> ":${whole.groupValues[1]}"
+                segment == "*" || segment == "**" -> "example"
+                else -> segment.replace(INLINE_VARIABLE) { valueOf(it.groupValues[1]) }
+            }
+        }
 
     private fun jsonBody(endpoint: Endpoint): String {
         endpoint.rootBody?.let { return "  " + renderFieldValue(it, level = 2) }
@@ -535,6 +568,12 @@ class BrunoWriter {
         val NUMERIC_TYPES = DECIMAL_TYPES +
             setOf("int", "integer", "long", "short", "byte", "biginteger", "number", "atomicinteger", "atomiclong")
         val MAP_TYPES = setOf("map", "hashmap", "linkedhashmap", "treemap")
+        const val DEFAULT_BASE_URL = "http://localhost:8080"
+        // `{id}`, `{*rest}` and `{id:regex}` (the regex may carry braces), never `{{variable}}`.
+        val PATH_VARIABLE = Regex("""(?<!\{)\{\*?([^{}/:*]+)(?::(?:[^{}]|\{[^{}]*})*)?}""")
+        val WHOLE_SEGMENT = Regex("""\{([^{}]+)}""")
+        val INLINE_VARIABLE = Regex("""(?<!\{)\{([^{}]+)}""")
+        val PATH_PARAM = Regex("""(?<=/):([^/?]+)""")
     }
 }
 

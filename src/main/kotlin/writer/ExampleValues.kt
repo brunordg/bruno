@@ -31,6 +31,10 @@ internal object ExampleValues {
           bru.setVar("randomFutureDate", date(day(rnd(1, 365))));
           bru.setVar("randomDateTime", date(day(rnd(-365, 365))) + "T" + time(new Date()));
           bru.setVar("randomTime", time(new Date()));
+          bru.setVar("randomPastDateTime", date(day(-rnd(1, 3650))) + "T" + time(new Date()));
+          bru.setVar("randomFutureDateTime", date(day(rnd(1, 365))) + "T" + time(new Date()));
+          bru.setVar("randomPastTimestamp", day(-rnd(1, 3650)).toISOString());
+          bru.setVar("randomFutureTimestamp", day(rnd(1, 365)).toISOString());
           // Start/end pairs share one day, so the start is never after the end
           const span = date(day(rnd(-365, 365)));
           bru.setVar("randomStartDate", span);
@@ -136,9 +140,10 @@ internal object ExampleValues {
 
     private fun dateValue(words: List<String>, info: TypeInfo, constraints: ValidationConstraints): String? {
         val kind = DATE_KINDS[info.simple] ?: return null
-        if (kind == "Date") {
-            if (constraints.past) return RANDOM_PAST_DATE
-            if (constraints.future) return RANDOM_FUTURE_DATE
+        // A time of day alone has no past or future.
+        if (kind != "Time") {
+            if (constraints.past) return "{{randomPast$kind}}"
+            if (constraints.future) return "{{randomFuture$kind}}"
         }
         when {
             words.any { it in START_WORDS } -> return "{{randomStart$kind}}"

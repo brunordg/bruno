@@ -54,6 +54,9 @@ dependencies {
         bundledPlugin("com.intellij.java")
     }
 
+    // Reads application.yml to resolve the URL placeholders.
+    implementation("org.yaml:snakeyaml:2.4")
+
     testImplementation("org.springframework:spring-web:6.2.1")
     testImplementation("jakarta.validation:jakarta.validation-api:3.1.1")
     testImplementation("com.fasterxml.jackson.core:jackson-annotations:2.18.2")
