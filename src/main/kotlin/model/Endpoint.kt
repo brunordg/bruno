@@ -33,7 +33,9 @@ data class RequestBodyField(
     val isCollection: Boolean = false,
     val nestedFields: List<RequestBodyField> = emptyList(),
     val example: String? = null,
-    val description: String? = null
+    val description: String? = null,
+    /** Element type of a collection; [type] is the declared one. */
+    val elementType: String? = null
 )
 
 enum class BodyKind { NONE, JSON, MULTIPART }
@@ -62,5 +64,7 @@ data class Endpoint(
     val queryParams: List<RequestParameter> = emptyList(),
     val headerParams: List<RequestParameter> = emptyList(),
     val cookieParams: List<RequestParameter> = emptyList(),
-    val successStatus: Int? = null
+    val successStatus: Int? = null,
+    /** Set when the whole body is not an object of fields: a list, a map or a single value. */
+    val rootBody: RequestBodyField? = null
 )

@@ -46,8 +46,8 @@ class EndpointSelectionDialogTest : BasePlatformTestCase() {
         assertEquals(endpoints.toSet(), dialog.selectedEndpoints().toSet())
         assertEquals("Generate 5 requests", dialog.confirmText())
         assertTrue(dialog.isConfirmEnabled())
-        // 5 request files plus the default environment file.
-        assertTrue(dialog.diffSummaryText().contains("+6 added"))
+        // 5 requests, the environment, bruno.json and collection.bru.
+        assertTrue(dialog.diffSummaryText().contains("+8 added"))
     }
 
     fun `test rows are grouped by controller with method, path, handler and counter`() {
@@ -79,7 +79,7 @@ class EndpointSelectionDialogTest : BasePlatformTestCase() {
         assertFalse(dialog.isConfirmEnabled())
         assertEquals("Generate 0 requests", dialog.confirmText())
         assertEquals("OrderController  0/3", dialog.renderedRows().first())
-        assertTrue(dialog.diffSummaryText().contains("+1 added"))
+        assertTrue(dialog.diffSummaryText().contains("+3 added"))
     }
 
     fun `test filtering hides rows but keeps hidden endpoints selected`() {

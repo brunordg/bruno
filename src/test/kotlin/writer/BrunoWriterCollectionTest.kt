@@ -313,7 +313,7 @@ class BrunoWriterCollectionTest {
         assertFalse(requestText.contains("auth: none"))
 
         val envText = Files.readString(brunoRoot.resolve("environments/dev.bru"))
-        assertTrue(envText.contains("token:"))
+        assertTrue(envText.contains("vars:secret [\n  token\n]"))
     }
 
     @Test
@@ -328,7 +328,7 @@ class BrunoWriterCollectionTest {
         assertTrue(collectionText.contains("auth:basic {"))
         assertTrue(collectionText.contains("username: {{username}}"))
         assertTrue(collectionText.contains("password: {{password}}"))
-        assertTrue(Files.readString(brunoRoot.resolve("environments/dev.bru")).contains("username:"))
+        assertTrue(Files.readString(brunoRoot.resolve("environments/dev.bru")).contains("username"))
     }
 
     @Test
@@ -342,7 +342,7 @@ class BrunoWriterCollectionTest {
 
         assertTrue(collectionText.contains("auth:apikey {"))
         assertTrue(collectionText.contains("value: {{apiKey}}"))
-        assertTrue(Files.readString(brunoRoot.resolve("environments/dev.bru")).contains("apiKey:"))
+        assertTrue(Files.readString(brunoRoot.resolve("environments/dev.bru")).contains("apiKey"))
     }
 
     @Test
@@ -412,7 +412,10 @@ class BrunoWriterCollectionTest {
 
         assertEquals(setOf("requests/api/c/get-api-c.bru"), diff.added.toSet())
         assertEquals(setOf("requests/api/b/get-api-b.bru", "environments/staging.bru"), diff.removed.toSet())
-        assertEquals(setOf("requests/api/a/get-api-a.bru", "environments/dev.bru"), diff.unchanged.toSet())
+        assertEquals(
+            setOf("requests/api/a/get-api-a.bru", "environments/dev.bru", "bruno.json", "collection.bru"),
+            diff.unchanged.toSet()
+        )
 
         assertTrue(Files.exists(brunoRoot.resolve("requests/api/a/get-api-a.bru")))
         assertTrue(Files.exists(brunoRoot.resolve("requests/api/b/get-api-b.bru")))
