@@ -81,6 +81,9 @@ class BrunoWriter {
         return plan.root
     }
 
+    fun collectionRoot(projectRoot: Path, settings: BrunoGeneratorState, outputRoot: Path): Path =
+        outputRoot.resolve(resolveCollectionName(projectRoot, settings))
+
     private fun plan(
         projectRoot: Path,
         endpoints: List<Endpoint>,
@@ -93,7 +96,7 @@ class BrunoWriter {
         require(collectionName.isNotBlank() && isSafeNamePart(collectionName)) {
             "Invalid collection name \"$collectionName\": it cannot contain / or \\, nor be . or .."
         }
-        val root = outputRoot.resolve(collectionName)
+        val root = collectionRoot(projectRoot, settings, outputRoot)
         val addOnly = settings.regenerationMode == RegenerationMode.ADD_ONLY
         val writes = LinkedHashMap<String, String>()
         val untouched = mutableSetOf<String>()

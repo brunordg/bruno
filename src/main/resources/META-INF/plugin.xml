@@ -22,14 +22,13 @@
                 parentId="tools"
                 instance="com.codeteam.settings.BrunoGeneratorConfigurable"
                 id="com.codeteam.bruno.settings"
-                displayName="Bruno Generator"/>
+                bundle="messages.MyMessageBundle"
+                key="settings.displayName"/>
     </extensions>
 
     <actions>
         <action id="GenerateBrunoCollectionAction"
                 class="com.codeteam.GenerateBrunoCollectionAction"
-                text="Generate Bruno Collection"
-                description="Generate Bruno files from Spring controllers"
                 icon="/icons/brunoAction.svg">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>

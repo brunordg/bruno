@@ -16,7 +16,9 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.options.ShowSettingsUtil
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.DumbAware
@@ -41,23 +43,29 @@ class GenerateBrunoCollectionAction : AnAction(), DumbAware {
         val project = e.project ?: return
         val basePath = project.basePath ?: return
 
-        object : Task.Backgroundable(project, "Scanning Spring controllers", false) {
+        object : Task.Backgroundable(project, MyMessageBundle.message("task.scan"), true) {
             private lateinit var endpoints: List<Endpoint>
             private lateinit var settings: BrunoGeneratorState
 
             override fun run(indicator: ProgressIndicator) {
                 indicator.isIndeterminate = true
-                indicator.text = "Scanning Spring controllers…"
                 settings = BrunoGeneratorSettings.getInstance(project).state
                 endpoints = scanner.scan(project)
             }
 
             override fun onSuccess() {
-                continueAfterScan(project, basePath, endpoints, settings)
+                try {
+                    continueAfterScan(project, basePath, endpoints, settings)
+                } catch (e: ProcessCanceledException) {
+                    throw e
+                } catch (e: Exception) {
+                    // An invalid output directory or collection name surfaces here.
+                    fail(project, "notification.title.writeFailed", e)
+                }
             }
 
             override fun onThrowable(error: Throwable) {
-                notify(project, "Failed to scan controllers", error.message ?: "Unknown error", NotificationType.ERROR)
+                fail(project, "notification.title.scanFailed", error)
             }
         }.queue()
     }
@@ -69,7 +77,10 @@ class GenerateBrunoCollectionAction : AnAction(), DumbAware {
         settings: BrunoGeneratorState
     ) {
         if (endpoints.isEmpty()) {
-            notify(project, "No endpoints found", "No @RestController endpoints were found.", NotificationType.WARNING)
+            notify(
+                project, MyMessageBundle.message("notification.title.noEndpoints"),
+                MyMessageBundle.message("notification.noEndpoints"), NotificationType.WARNING
+            )
             return
         }
 
@@ -80,16 +91,17 @@ class GenerateBrunoCollectionAction : AnAction(), DumbAware {
         if (!dialog.showAndGet()) return
         val selected = dialog.selectedEndpoints()
         val folderStrategy = dialog.selectedFolderStrategy()
-        // Counted before writing so the notification can report what changed on disk.
-        val diff = writer.computeDiff(projectRoot, selected, settings, outputRoot, folderStrategy)
 
-        object : Task.Backgroundable(project, "Generating Bruno collection", false) {
+        // Not cancellable: stopping halfway would leave a partial collection.
+        object : Task.Backgroundable(project, MyMessageBundle.message("task.write"), false) {
             private lateinit var brunoRoot: Path
+            private lateinit var diff: CollectionDiff
 
             override fun run(indicator: ProgressIndicator) {
                 indicator.isIndeterminate = true
-                indicator.text = "Writing Bruno collection…"
-                brunoRoot = writer.writeCollection(projectRoot, selected, settings, outputRoot, folderStrategy)
+                // Computed before writing so the notification can report what changed on disk.
+                diff = writer.computeDiff(projectRoot, selected, settings, outputRoot, folderStrategy, endpoints)
+                brunoRoot = writer.writeCollection(projectRoot, selected, settings, outputRoot, folderStrategy, endpoints)
                 LocalFileSystem.getInstance().refreshAndFindFileByNioFile(brunoRoot)
             }
 
@@ -98,26 +110,39 @@ class GenerateBrunoCollectionAction : AnAction(), DumbAware {
             }
 
             override fun onThrowable(error: Throwable) {
-                notify(project, "Failed to generate Bruno collection", error.message ?: "Unknown error", NotificationType.ERROR)
+                fail(project, "notification.title.writeFailed", error)
             }
         }.queue()
     }
 
     internal fun successNotification(project: Project, requestCount: Int, brunoRoot: Path, diff: CollectionDiff): Notification {
-        val requests = if (requestCount == 1) "1 request" else "$requestCount requests"
+        val changes = listOfNotNull(
+            "+${diff.added.size}",
+            "~${diff.changed.size}".takeIf { diff.changed.isNotEmpty() },
+            "-${diff.removed.size}"
+        ).joinToString(", ")
         return NotificationGroupManager.getInstance()
             .getNotificationGroup("Bruno Generator")
             .createNotification(
-                "Bruno collection generated",
-                "$requests in ${brunoRoot.fileName}/ (+${diff.added.size}, -${diff.removed.size})",
+                MyMessageBundle.message("notification.title.generated"),
+                MyMessageBundle.message("notification.generated", requestCount, "${brunoRoot.fileName}", changes),
                 NotificationType.INFORMATION
             )
-            .addAction(NotificationAction.createSimple("Open folder") {
+            .addAction(NotificationAction.createSimple(MyMessageBundle.message("notification.openFolder")) {
                 RevealFileAction.openDirectory(brunoRoot)
             })
-            .addAction(NotificationAction.createSimple("Settings") {
+            .addAction(NotificationAction.createSimple(MyMessageBundle.message("notification.settings")) {
                 ShowSettingsUtil.getInstance().showSettingsDialog(project, BrunoGeneratorConfigurable::class.java)
             })
+    }
+
+    /** Every failure reaches the user the same way, with the stack trace kept in the log. */
+    private fun fail(project: Project, titleKey: String, error: Throwable) {
+        logger<GenerateBrunoCollectionAction>().warn(error)
+        notify(
+            project, MyMessageBundle.message(titleKey),
+            error.message ?: MyMessageBundle.message("error.unknown"), NotificationType.ERROR
+        )
     }
 
     private fun notify(project: Project, title: String, content: String, type: NotificationType) {
